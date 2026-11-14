@@ -29,7 +29,7 @@ A rastreabilidade histórica do repositório foi formalmente auditada e vinculad
 | :--- | :--- | :--- | :--- | :--- |
 | **`v0.1.0`** | `b00181c` | 2026-09-20 | `v0.1.0 - Setup & Fundação` (Closed) | Motor Rust (`_core`), leitor mmap zero-copy, suporte às 10 tabelas da RFB, crawler WebDAV, download em streaming e ADRs 0001 a 0005. |
 | **`v0.2.0`** | `ed98769` | 2026-10-03 | `v0.2.0 - Pipeline Integrado & Esteira Unitária` (Closed) | Esteira com rolling eviction, descarte imediato (~2-3 GB disco no pico), manifesto de checkpoints JSON, perfis de retenção e ADR-0006. |
-| **`v0.3.0`** | *Em desenvolvimento* | Ativo | `v0.3.0 - Interface de Linha de Comando (CLI) & Observabilidade` (Open) | Observabilidade estruturada e filtros UTC (#22), descritores modulares em Rust e SOLID (#23), reorganização de api/network (#8), catálogo formal (#9) e CLI Typer (#10, #11). |
+| **`v0.3.0`** | *Em desenvolvimento* | Ativo | `v0.3.0 - Interface de Linha de Comando (CLI), Catálogo & Resiliência Operacional` (Open) | Reorganização de api/network (#8), catálogo formal (#9), CLI Typer com suíte TDD consolidando #11 (#10), resiliência de rede (#27) e testes E2E com Golden Dataset (#28). |
 
 ---
 
@@ -62,15 +62,16 @@ Para garantir um fluxo natural de trabalho sem retrabalho arquitetural, a execu�
 
 ```mermaid
 flowchart LR
-    A["#22 & #23 (Concluídas)<br/>Logging & Arquitetura SOLID"] --> B["#8: refactor(orchestrator)<br/>Isolamento cnpydge.network & cnpydge.api"]
-    B --> C["#9: feat(catalog)<br/>Manifesto formal catalog.json"]
-    C --> D["#10: feat(cli)<br/>Typer CLI com subcomandos"]
-    D --> E["#11: test(cli)<br/>Suíte de testes de terminal e exit codes"]
+    A["#8 (Concluída)<br/>Isolamento cnpydge.network, api & catalog"] --> B["#9: feat(catalog)<br/>Manifesto formal catalog.json"]
+    B --> C["#10: feat(cli)<br/>CLI Typer, renderização dual e suíte TDD (consolida #11)"]
+    C --> D["#27: feat(network)<br/>Retries exponenciais, jitter e validação RFB"]
+    D --> E["#28: test(e2e)<br/>Integração ponta a ponta com Golden Dataset"]
     E --> F["Portão de Release v0.3.0<br/>Bump, Tag e GitHub Release"]
 ```
 
-1. **Etapa 1 — Issue #8 (`refactor(orchestrator)`):** Migrar `crawler.py` e `downloader.py` para `cnpydge/network/` e criar `cnpydge/api/`. Dessa forma, todos os novos módulos e comandos importarão das fronteiras definitivas.
-2. **Etapa 2 — Issue #9 (`feat(catalog)`):** Criar `manifest_builder.py` e emissão de `catalog.json` como contrato de metadados das partições convertidas.
-3. **Etapa 3 — Issue #10 (`feat(cli)`):** Construir a CLI com Typer expondo subcomandos (`run`, `convert`, `download`, `catalog`, `inspect`).
-4. **Etapa 4 — Issue #11 (`test(cli)`):** Implementar suíte de testes com `CliRunner` validando exit codes padronizados (0, 1, 2) e separação estrita de `stdout` e `stderr`.
-5. **Etapa 5 — Fechamento:** Bump para `0.3.0`, tag `v0.3.0` e GitHub Release.
+1. **Etapa 1 — Issue #8 (`refactor(orchestrator)` — Concluída):** Migrar `crawler.py` e `downloader.py` para `cnpydge/network/` e criar `cnpydge/api/` e `cnpydge/catalog/`. Dessa forma, todos os novos módulos e comandos importam das fronteiras definitivas.
+2. **Etapa 2 — Issue #9 (`feat(catalog)`):** Criar `manifest_builder.py` e emissão de `catalog.json` como contrato analítico de entrega das partições convertidas.
+3. **Etapa 3 — Issue #10 (`feat(cli)`):** Construir a CLI unificada com Typer expondo subcomandos, renderização dual (Rich / `--format json`), tratamento de `SIGINT`/`SIGTERM` (exit `130`) e suíte TDD completa (consolidando a #11).
+4. **Etapa 4 — Issue #27 (`feat(network)`):** Implementar resiliência de rede com retries exponenciais, *decorrelated jitter* e validação de payloads contra falhas intermitentes da RFB.
+5. **Etapa 5 — Issue #28 (`test(e2e)`):** Consolidar suíte de integração ponta a ponta com Golden Dataset sintético das 10 tabelas da RFB executando em até 10 segundos no CI.
+6. **Etapa 6 — Fechamento:** Bump para `0.3.0`, tag `v0.3.0` e GitHub Release.

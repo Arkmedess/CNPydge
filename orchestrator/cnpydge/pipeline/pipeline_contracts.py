@@ -47,6 +47,12 @@ class PipelineCheckpointStore(Protocol):
         """Verifica se a partição já foi convertida para Parquet com sucesso."""
         ...
 
+    def get_completed_record(
+        self, partition: RfbTablePartition
+    ) -> PartitionProcessingRecord | None:
+        """Recupera os metadados consolidados de uma partição já convertida, se disponível."""
+        ...
+
 
 class RfbArchiveExtractor(Protocol):
     """Contrato declarativo para extração atômica de arquivos da Receita Federal."""

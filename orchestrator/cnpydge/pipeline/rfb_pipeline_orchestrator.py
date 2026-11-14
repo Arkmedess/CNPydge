@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import cnpydge
+from cnpydge.catalog import build_catalog_manifest, write_catalog_manifest
 from cnpydge.logging import get_logger
 from cnpydge.network import WebDavCrawler, download_file
 from cnpydge.pipeline.checkpoint_manifest_store import JsonCheckpointManifestStore
@@ -86,8 +87,7 @@ class RfbPipelineOrchestrator:
                 "Partição já concluída no manifesto [SKIP]: '%s'",
                 partition.remote_filename,
             )
-            record.stage = RfbPartitionStage.CONVERSION_COMPLETED
-            return record
+            return self._resolve_skipped_record(partition, record)
 
         downloaded_zip: Path = self._work_dir / partition.remote_filename
         extracted_csv: Path | None = None
@@ -177,8 +177,39 @@ class RfbPipelineOrchestrator:
             self.process_partition(p) for p in partitions
         ]
 
+        manifest = build_catalog_manifest(
+            records=results,
+            output_directory=self._output_dir,
+            source_url=base_url,
+            retention_profile=str(self._profile),
+        )
+        catalog_path = write_catalog_manifest(
+            manifest,
+            self._output_dir / "catalog.json",
+        )
         LOGGER.info(
-            "Esteira de ingestão concluída: %d partições processadas com sucesso.",
+            "Esteira de ingestão concluída: %d partições processadas; catálogo salvo em '%s'.",
             len(results),
+            catalog_path,
         )
         return results
+
+    def _resolve_skipped_record(
+        self,
+        partition: RfbTablePartition,
+        fallback_record: PartitionProcessingRecord,
+    ) -> PartitionProcessingRecord:
+        """Restaura métricas e caminho Parquet de partição já concluída no checkpoint."""
+        completed_getter = getattr(self._checkpoint_store, "get_completed_record", None)
+        if callable(completed_getter):
+            completed_record = completed_getter(partition)
+            if isinstance(completed_record, PartitionProcessingRecord):
+                return completed_record
+
+        fallback_record.stage = RfbPartitionStage.CONVERSION_COMPLETED
+        fallback_parquet = (
+            self._output_dir / f"{Path(partition.remote_filename).stem.lower()}.parquet"
+        )
+        if fallback_parquet.is_file():
+            fallback_record.parquet_output_path = fallback_parquet
+        return fallback_record

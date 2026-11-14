@@ -8,6 +8,7 @@ from cnpydge.logging import get_logger
 from cnpydge.pipeline.partition_models import (
     PartitionProcessingRecord,
     RfbPartitionStage,
+    RfbTablePartition,
 )
 
 LOGGER = get_logger("cnpydge.pipeline.checkpoint")
@@ -51,7 +52,9 @@ class JsonCheckpointManifestStore:
             self._path,
         )
         tmp_file = self._path.with_suffix(".tmp")
-        tmp_file.write_text(json.dumps(self._state, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp_file.write_text(
+            json.dumps(self._state, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
         tmp_file.replace(self._path)
 
     def get_partition_stage(self, partition_filename: str) -> RfbPartitionStage:
@@ -66,7 +69,9 @@ class JsonCheckpointManifestStore:
         self._state[record.partition.remote_filename] = {
             "table": record.partition.table_canonical_name,
             "stage": str(record.stage),
-            "parquet_path": str(record.parquet_output_path) if record.parquet_output_path else None,
+            "parquet_path": str(record.parquet_output_path)
+            if record.parquet_output_path
+            else None,
             "rows_converted": record.rows_converted,
             "error_message": record.error_message,
         }
@@ -74,4 +79,32 @@ class JsonCheckpointManifestStore:
 
     def is_partition_completed(self, partition_filename: str) -> bool:
         """Verifica se a partição já foi convertida para Parquet com sucesso."""
-        return self.get_partition_stage(partition_filename) == RfbPartitionStage.CONVERSION_COMPLETED
+        return (
+            self.get_partition_stage(partition_filename)
+            == RfbPartitionStage.CONVERSION_COMPLETED
+        )
+
+    def get_completed_record(
+        self, partition: RfbTablePartition
+    ) -> PartitionProcessingRecord | None:
+        """Recupera o registro de partição concluída preservado no manifesto JSON."""
+        entry = self._state.get(partition.remote_filename)
+        if (
+            not entry
+            or RfbPartitionStage(entry["stage"])
+            != RfbPartitionStage.CONVERSION_COMPLETED
+        ):
+            return None
+
+        raw_parquet_path = entry.get("parquet_path")
+        parquet_path = (
+            Path(raw_parquet_path) if isinstance(raw_parquet_path, str) else None
+        )
+        raw_rows = entry.get("rows_converted", 0)
+        rows_converted = raw_rows if isinstance(raw_rows, int) else 0
+        return PartitionProcessingRecord(
+            partition=partition,
+            stage=RfbPartitionStage.CONVERSION_COMPLETED,
+            parquet_output_path=parquet_path,
+            rows_converted=rows_converted,
+        )

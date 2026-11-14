@@ -29,6 +29,7 @@ def test_public_facade_exports_canonical_contracts() -> None:
     import cnpydge
 
     expected_symbols = [
+        "DataCatalogManifest",
         "DiskRetentionProfile",
         "PartitionProcessingRecord",
         "RemoteFileMetadata",
@@ -37,6 +38,7 @@ def test_public_facade_exports_canonical_contracts() -> None:
         "RfbTablePartition",
         "TableKindStr",
         "WebDavCrawler",
+        "build_catalog_manifest",
         "download_file",
         "download_files_concurrently",
         "get_logger",
@@ -44,6 +46,7 @@ def test_public_facade_exports_canonical_contracts() -> None:
         "setup_logging",
         "to_parquet",
         "version",
+        "write_catalog_manifest",
     ]
 
     for symbol in expected_symbols:
@@ -81,11 +84,18 @@ def test_api_submodule_exports() -> None:
 
 
 def test_catalog_submodule_initialization() -> None:
-    """Garante que o submódulo cnpydge.catalog exista como fronteira declarada."""
+    """Garante que o submódulo cnpydge.catalog exponha os contratos do manifesto."""
     _ensure_mocked_core()
     from cnpydge import catalog
 
-    assert catalog is not None
+    assert hasattr(catalog, "CATALOG_SCHEMA_VERSION")
+    assert hasattr(catalog, "CatalogPartitionEntry")
+    assert hasattr(catalog, "CatalogTableSummary")
+    assert hasattr(catalog, "DataCatalogManifest")
+    assert hasattr(catalog, "build_catalog_manifest")
+    assert hasattr(catalog, "write_catalog_manifest")
+    assert "build_catalog_manifest" in catalog.__all__
+    assert "write_catalog_manifest" in catalog.__all__
 
 
 def test_legacy_modules_backward_compatibility() -> None:

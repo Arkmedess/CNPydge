@@ -51,12 +51,32 @@ def run_pipeline(
     max_partitions: int | None = None,
 ) -> list[PartitionProcessingRecord]: ...
 ```
-- Orquestra o ciclo de vida completo: descoberta remota via provedor desacoplado, download temporário, extração atômica de ZIPs, conversão colunar via motor nativo Rust e descarte imediato (*Rolling Eviction*).
+- Orquestra o ciclo de vida completo: descoberta remota via provedor desacoplado, download temporário, extração atômica de ZIPs, conversão colunar via motor nativo Rust, descarte imediato (*Rolling Eviction*) e emissão automática de `catalog.json` no diretório de saída.
 - Garante retenção de disco mínima (~2-3 GB no pico com perfil `BALANCED_ROLLING_EVICTION`) e tolerância a falhas com retomada idempotente via manifesto de checkpoints (`JsonCheckpointManifestStore`).
 - **Arquitetura Desacoplada (SOLID):**
   - `PartitionDiscoveryProvider`: Protocolo abstrato estrutural para descoberta de arquivos, permitindo injetar fontes WebDAV, S3, FTP ou locais sem modificar o orquestrador.
   - `WebDavPartitionDiscoveryProvider`: Implementação padrão que consulta o repositório WebDAV da RFB.
   - `RfbTableRegistry`: Catálogo declarativo das 10 tabelas canônicas e seus padrões de layout (incluindo `Qualificacoes.zip`).
+
+### F. Manifesto Formal de Catálogo (`cnpydge.catalog`)
+```python
+def build_catalog_manifest(
+    records: Sequence[PartitionProcessingRecord],
+    output_directory: str | Path,
+    source_url: str = "https://dadosabertos.rfb.gov.br/CNPJ/",
+    retention_profile: str = "balanced_rolling_eviction",
+    generated_at: str | None = None,
+    engine_version: str | None = None,
+) -> DataCatalogManifest: ...
+
+def write_catalog_manifest(
+    manifest: DataCatalogManifest,
+    catalog_path: str | Path,
+) -> Path: ...
+```
+- **Modelos Imutáveis:** `DataCatalogManifest` (versão de schema `1.0`, versão do motor, timestamp UTC, totais globais e índice por tabela), `CatalogTableSummary` e `CatalogPartitionEntry`.
+- **Integridade e Atomicidade:** Cálculo de checksum `SHA-256` em streaming (blocos de 1 MB) para cada arquivo Parquet gerado e persistência atômica via `.tmp` + `replace()`.
+- **Preservação em Retomada:** Partições puladas pelo checkpoint preservam `rows_converted` e `parquet_output_path` para manter o `catalog.json` completo em reexecuções idempotentes.
 
 ## 3. Invariantes Operacionais
 1. **Atomicidade de Downloads:** O arquivo só é promovido de `.part` para a extensão definitiva após validação do `Content-Length`.

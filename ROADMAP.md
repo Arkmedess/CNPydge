@@ -61,7 +61,7 @@ v0.1.0 (Fundação)
 **Objetivo:** Estabelecer uma interface de terminal (CLI) unificada e profissional para operadores e esteiras automatizadas, garantindo manifesto formal de dados (`catalog.json`) autodescritivo, tolerância a falhas intermitentes da RFB e validação ponta a ponta hermética.
 
 - [x] **#8** - `refactor(orchestrator): reorganizar modulos em api, network e catalog mantendo fachada publica`
-- [ ] **#9** - `feat(catalog): implementar manifesto formal de dados (catalog.json) como contrato analítico de entrega`
+- [x] **#9** - `feat(catalog): implementar manifesto formal de dados (catalog.json) como contrato analítico de entrega`
 - [ ] **#10** - `feat(cli): implementar interface de terminal unificada com subcomandos, renderização dual e suíte de testes tdd`
 - [ ] **#27** - `feat(network): implementar resiliência com retries exponenciais, decorrelated jitter e validação de payloads da RFB`
 - [ ] **#28** - `test(e2e): suite de integração ponta a ponta com golden dataset sintético das 10 tabelas da RFB`

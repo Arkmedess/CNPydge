@@ -8,6 +8,10 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 ## [Unreleased]
 
 ### Adicionado
+- **Manifesto Formal de Catálogo (`cnpydge.catalog` / `catalog.json`):**
+  - Modelos imutáveis `DataCatalogManifest`, `CatalogTableSummary` e `CatalogPartitionEntry` para autodescrição analítica das partições Parquet geradas (schema v1.0).
+  - Funções `build_catalog_manifest` e `write_catalog_manifest` com cálculo de `SHA-256` em streaming (blocos de 1 MB) e persistência atômica via `.tmp`.
+  - Geração automática de `catalog.json` ao final de `RfbPipelineOrchestrator.run_pipeline` e preservação de métricas (`rows_converted` e `parquet_path`) no `JsonCheckpointManifestStore` em retomadas idempotentes.
 - **Padronização de Contêineres e Execução Isolada (`Dockerfile` e `docker-compose.yml`):**
   - Imagem multi-stage otimizada com BuildKit cache mounts para Cargo e Maturin, reduzindo drasticamente o tempo de compilações subsequentes.
   - Runtime de produção seguro com usuário não-root `appuser` (UID 10001), volume `/app/data` e `HEALTHCHECK` nativo.

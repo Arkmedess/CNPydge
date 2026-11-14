@@ -2,6 +2,11 @@
 
 from cnpydge._core import version
 from cnpydge.api import TableKindStr, run_pipeline, to_parquet
+from cnpydge.catalog import (
+    DataCatalogManifest,
+    build_catalog_manifest,
+    write_catalog_manifest,
+)
 from cnpydge.logging import get_logger, setup_logging
 from cnpydge.network import (
     RemoteFileMetadata,
@@ -18,6 +23,7 @@ from cnpydge.pipeline import (
 )
 
 __all__: list[str] = [
+    "DataCatalogManifest",
     "DiskRetentionProfile",
     "PartitionProcessingRecord",
     "RemoteFileMetadata",
@@ -26,6 +32,7 @@ __all__: list[str] = [
     "RfbTablePartition",
     "TableKindStr",
     "WebDavCrawler",
+    "build_catalog_manifest",
     "download_file",
     "download_files_concurrently",
     "get_logger",
@@ -33,4 +40,5 @@ __all__: list[str] = [
     "setup_logging",
     "to_parquet",
     "version",
+    "write_catalog_manifest",
 ]

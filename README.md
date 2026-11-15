@@ -135,15 +135,21 @@ pip install .
 O módulo executável permite rodar esteiras automatizadas, agendamentos cronjobs ou pipelines ad-hoc com diagnóstico direto no terminal:
 
 ```bash
-# 1. Exibir versão e ajuda do despachador
-python -m cnpydge --version
+# 1. Exibir versão e ajuda do despachador (via script 'cnpydge' ou 'python -m cnpydge')
+cnpydge --version
 python -m cnpydge --help
 
-# 2. Executar esteira completa para tabelas específicas
-python -m cnpydge run --output-dir ./dados_parquet --tables empresas,socios
+# 2. Listar partições disponíveis no repositório WebDAV da RFB (saída Rich ou JSON)
+cnpydge catalog --tables empresas,socios
+cnpydge --format json catalog --tables empresas
 
-# 3. Executar com perfil de retenção personalizado (balanced_rolling_eviction | performance_batch_retain | archival_permanent_zip)
-python -m cnpydge run --output-dir ./dados_parquet --profile balanced_rolling_eviction
+# 3. Baixar apenas arquivos compactados ou executar a esteira completa
+cnpydge download --output-dir ./zips --tables empresas --max-workers 4
+python -m cnpydge run --output-dir ./dados_parquet --tables empresas,socios --profile balanced_rolling_eviction
+
+# 4. Converter CSV local avulso e inspecionar/auditar o manifesto catalog.json gerado
+cnpydge convert ./Empresas0.csv ./empresas0.parquet --kind empresas
+cnpydge inspect ./dados_parquet --verify-checksums
 ```
 
 ### 2. Contêiner Docker & Compose
@@ -246,6 +252,7 @@ CNPydge/
 │   │   ├── api/         # Fachadas públicas de alta vazão (converter, to_parquet, run_pipeline)
 │   │   ├── network/     # Isolamento de rede (crawler WebDAV e downloader streaming concorrente)
 │   │   ├── catalog/     # Contrato de metadados e manifesto de entrega (catalog.json)
+│   │   ├── cli/         # Interface Typer/Rich com subcomandos, --format json e sinais POSIX
 │   │   ├── pipeline/    # Esteira unitária, extração atômica, checkpoints e limpeza de disco
 │   │   ├── logging.py   # Logging estruturado, formato RFC 3339 e sanitização de credenciais
 │   │   └── __main__.py  # Despachador canônico de terminal e contêiner

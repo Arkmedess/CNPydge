@@ -62,7 +62,7 @@ v0.1.0 (Fundação)
 
 - [x] **#8** - `refactor(orchestrator): reorganizar modulos em api, network e catalog mantendo fachada publica`
 - [x] **#9** - `feat(catalog): implementar manifesto formal de dados (catalog.json) como contrato analítico de entrega`
-- [ ] **#10** - `feat(cli): implementar interface de terminal unificada com subcomandos, renderização dual e suíte de testes tdd`
+- [x] **#10** - `feat(cli): implementar interface de terminal unificada com subcomandos, renderização dual e suíte de testes tdd`
 - [ ] **#27** - `feat(network): implementar resiliência com retries exponenciais, decorrelated jitter e validação de payloads da RFB`
 - [ ] **#28** - `test(e2e): suite de integração ponta a ponta com golden dataset sintético das 10 tabelas da RFB`
 - [x] **#11** - *(Consolidado na issue #10 conforme disciplina de fatia vertical atômica e TDD)*

@@ -8,6 +8,11 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 ## [Unreleased]
 
 ### Adicionado
+- **Interface de Linha de Comando Unificada (`cnpydge.cli`):**
+  - Aplicação baseada em Typer e Rich com entrypoint de console `cnpydge` (`[project.scripts]`) e compatibilidade com `python -m cnpydge`.
+  - Subcomandos completos: `run`, `convert`, `download`, `catalog` e `inspect` (incluindo verificação de integridade `--verify-checksums`).
+  - Renderização dual (`--format rich` ou `--format json` em `stdout`), suporte a `NO_COLOR`/`--no-color`, `--log-format json` isolado em `stderr` e interceptação graciosa de `SIGINT`/`SIGTERM` com limpeza de temporários e exit code `130`.
+  - Suíte TDD dedicada em `tests/test_cli.py` consolidando a cobertura de CLI, exit codes e canais `stdout`/`stderr`.
 - **Manifesto Formal de Catálogo (`cnpydge.catalog` / `catalog.json`):**
   - Modelos imutáveis `DataCatalogManifest`, `CatalogTableSummary` e `CatalogPartitionEntry` para autodescrição analítica das partições Parquet geradas (schema v1.0).
   - Funções `build_catalog_manifest` e `write_catalog_manifest` com cálculo de `SHA-256` em streaming (blocos de 1 MB) e persistência atômica via `.tmp`.

@@ -78,6 +78,12 @@ def write_catalog_manifest(
 - **Integridade e Atomicidade:** Cálculo de checksum `SHA-256` em streaming (blocos de 1 MB) para cada arquivo Parquet gerado e persistência atômica via `.tmp` + `replace()`.
 - **Preservação em Retomada:** Partições puladas pelo checkpoint preservam `rows_converted` e `parquet_output_path` para manter o `catalog.json` completo em reexecuções idempotentes.
 
+### G. Interface de Linha de Comando (`cnpydge.cli`)
+- **Entrypoints:** Script `cnpydge` (registrado via `[project.scripts]`) e módulo executável `python -m cnpydge`.
+- **Subcomandos:** `run`, `convert`, `download`, `catalog`, `inspect`.
+- **Flags Globais:** `--version` (`-v`), `--format` (`rich` | `json`), `--log-format` (`text` | `json`), `--no-color` (ou variável `NO_COLOR`) e `--verbose` (`--debug`).
+- **Contratos POSIX:** Separação estrita entre dados de negócio (`stdout`) e logs/erros (`stderr`); mapeamento de exit codes (`0` sucesso, `1` falha de execução, `2` sintaxe/parâmetro inválido e `130` para interrupção graciosa `SIGINT`/`SIGTERM` com limpeza de arquivos `.part`/`.tmp`).
+
 ## 3. Invariantes Operacionais
 1. **Atomicidade de Downloads:** O arquivo só é promovido de `.part` para a extensão definitiva após validação do `Content-Length`.
 2. **Isolamento de Memória:** O streaming HTTP e a descompressão não carregam arquivos completos na memória principal do Python.

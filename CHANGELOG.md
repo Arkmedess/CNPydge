@@ -8,6 +8,9 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 ## [Unreleased]
 
 ### Adicionado
+- **Suíte E2E Hermética e Golden Dataset das 10 Tabelas (`tests/e2e/`, `tests/fixtures/synthetic_rfb_dataset/`):**
+  - Gerador determinístico e 10 arquivos `.zip` versionados cobrindo todas as entidades da RFB (`Empresas`, `Estabelecimentos`, `Socios`, `Simples`, `Cnaes`, `Motivos`, `Municipios`, `Naturezas`, `Paises` e `Qualificacoes`) com casos de borda (CNPJ alfanumérico, zeros à esquerda, vírgula decimal, acentuação UTF-8 e nulos).
+  - Servidor WebDAV local hermético validando ponta a ponta `cnpydge run`, extração e conversão Rust, emissão e checksums de `catalog.json`, conformidade estrita de schema Apache Arrow via `pyarrow`, `cnpydge inspect --verify-checksums`, limpeza de temporários e reexecução idempotente em menos de 2s.
 - **Resiliência de Rede e Validação de Payloads da RFB (`cnpydge.network.resilience`):**
   - Política imutável `RetryPolicy` com backoff exponencial por *Decorrelated Jitter*, teto configurável (`max_delay_seconds`) e respeito automático ao cabeçalho `Retry-After` para falhas HTTP transitórias (`408`, `429`, `500`, `502`, `503`, `504`) e erros de transporte.
   - Integração de retentativas automáticas no `WebDavCrawler` (`PROPFIND`) e em `download_file` / `download_files_concurrently`, com falha imediata para erros não recuperáveis (`401`, `403`, `404`).

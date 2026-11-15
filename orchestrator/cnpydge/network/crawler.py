@@ -2,7 +2,10 @@
 
 import fnmatch
 import os
+import random
+import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Final, Self
@@ -10,6 +13,7 @@ from typing import Final, Self
 import httpx
 
 from cnpydge.logging import get_logger
+from cnpydge.network.resilience import RetryPolicy, execute_with_retry
 
 LOGGER = get_logger("cnpydge.network.crawler")
 
@@ -80,13 +84,19 @@ class WebDavCrawler:
         base_url: str | None = None,
         token: str | None = None,
         client: httpx.Client | None = None,
+        retry_policy: RetryPolicy | None = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        random_fn: Callable[[], float] = random.random,
     ) -> None:
-        """Inicializa o crawler com autenticação por token público.
+        """Inicializa o crawler com autenticação por token público e política de retry.
 
         Args:
             base_url: URL base do endpoint WebDAV (ex: /public.php/webdav).
             token: Token de compartilhamento público.
             client: Instância opcional de httpx.Client (para injeção em testes).
+            retry_policy: Política opcional de retentativas exponenciais.
+            sleep_fn: Função de espera entre tentativas (para injeção em testes).
+            random_fn: Função geradora de jitter aleatório [0.0, 1.0).
         """
         env_base_url: str = os.getenv("CNPYDGE_WEBDAV_URL") or ""
         self.base_url: str = (base_url or env_base_url).rstrip("/")
@@ -95,7 +105,31 @@ class WebDavCrawler:
 
         self._managed_client: bool = client is None
         self.client: httpx.Client = client or httpx.Client(timeout=60.0)
+        self._retry_policy: RetryPolicy = retry_policy or RetryPolicy()
+        self._sleep_fn: Callable[[float], None] = sleep_fn
+        self._random_fn: Callable[[], float] = random_fn
         LOGGER.debug("WebDavCrawler inicializado para base_url='%s'", self.base_url)
+
+    def _send_propfind(self, url: str) -> httpx.Response:
+        """Executa requisição WebDAV PROPFIND com retentativas contra falhas transitórias."""
+
+        def _request() -> httpx.Response:
+            response = self.client.request(
+                "PROPFIND",
+                url,
+                auth=self.auth,
+                headers={"Depth": "1"},
+            )
+            response.raise_for_status()
+            return response
+
+        return execute_with_retry(
+            operation=_request,
+            policy=self._retry_policy,
+            operation_name=f"PROPFIND {url}",
+            sleep_fn=self._sleep_fn,
+            random_fn=self._random_fn,
+        )
 
     def list_available_periods(self) -> list[str]:
         """Descobre todos os períodos (pastas YYYY-MM) disponíveis no repositório.
@@ -107,13 +141,7 @@ class WebDavCrawler:
         LOGGER.info("Buscando períodos disponíveis no WebDAV: %s", url)
 
         try:
-            response = self.client.request(
-                "PROPFIND",
-                url,
-                auth=self.auth,
-                headers={"Depth": "1"},
-            )
-            response.raise_for_status()
+            response = self._send_propfind(url)
         except (httpx.HTTPStatusError, httpx.RequestError):
             LOGGER.exception(
                 "Falha ao consultar períodos no WebDAV (%s)",
@@ -173,13 +201,7 @@ class WebDavCrawler:
         )
 
         try:
-            response = self.client.request(
-                "PROPFIND",
-                url,
-                auth=self.auth,
-                headers={"Depth": "1"},
-            )
-            response.raise_for_status()
+            response = self._send_propfind(url)
         except (httpx.HTTPStatusError, httpx.RequestError):
             LOGGER.exception(
                 "Falha ao consultar arquivos do período '%s'",
@@ -343,4 +365,3 @@ class WebDavCrawler:
         exc_tb: TracebackType | None,
     ) -> None:
         self.close()
-

@@ -9,7 +9,9 @@ from cnpydge.catalog import (
 )
 from cnpydge.logging import get_logger, setup_logging
 from cnpydge.network import (
+    NetworkPayloadError,
     RemoteFileMetadata,
+    RetryPolicy,
     WebDavCrawler,
     download_file,
     download_files_concurrently,
@@ -25,8 +27,10 @@ from cnpydge.pipeline import (
 __all__: list[str] = [
     "DataCatalogManifest",
     "DiskRetentionProfile",
+    "NetworkPayloadError",
     "PartitionProcessingRecord",
     "RemoteFileMetadata",
+    "RetryPolicy",
     "RfbPartitionStage",
     "RfbPipelineOrchestrator",
     "RfbTablePartition",

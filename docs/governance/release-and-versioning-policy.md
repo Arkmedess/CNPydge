@@ -64,7 +64,7 @@ Para garantir evolução contínua sem retrabalho arquitetural, a execução da 
 flowchart LR
     B1["Bloco 1 (Concluído)<br/>#22 Logs, #23 SOLID, #8 Módulos & Docker"] --> B2A["#9 (Concluída)<br/>Manifesto catalog.json"]
     B2A --> B2B["#10 (Concluída)<br/>CLI Typer & TDD (consolida #11)"]
-    B2B --> B2C["#27: feat(network)<br/>Retries, jitter e validação RFB"]
+    B2B --> B2C["#27 (Concluída)<br/>Retries, jitter e validação RFB"]
     B2C --> B2D["#28: test(e2e)<br/>E2E Golden Dataset 10 tabelas"]
     B2D --> B3A["#12–#14: feat(sinks)<br/>SPI DataSink, DuckDB, PostgreSQL & S3"]
     B3A --> B3B["#15: perf(profiling)<br/>Estresse RFB >50M registros"]
@@ -75,8 +75,8 @@ flowchart LR
 2. **Bloco 2 — Catálogo, CLI, Resiliência & E2E (Em Andamento):**
    - **#9 (`feat(catalog)` — Concluída):** `manifest_builder.py` e emissão atômica de `catalog.json`.
    - **#10 (`feat(cli)` — Concluída):** CLI unificada com Typer, renderização dual (`rich`/`json`), `SIGINT`/`SIGTERM` (exit `130`) e suíte TDD (consolidando `#11`).
-   - **#27 (`feat(network)` — Próxima):** Retries exponenciais, *decorrelated jitter*, respeito a `Retry-After` e validação de integridade de payloads contra falhas da RFB.
-   - **#28 (`test(e2e)`):** Suíte de integração ponta a ponta com Golden Dataset sintético das 10 tabelas executando em $\le 10\text{s}$ no CI.
+   - **#27 (`feat(network)` — Concluída):** Retries exponenciais, *decorrelated jitter*, respeito a `Retry-After` e validação de integridade de payloads contra falhas da RFB.
+   - **#28 (`test(e2e)` — Próxima):** Suíte de integração ponta a ponta com Golden Dataset sintético das 10 tabelas executando em $\le 10\text{s}$ no CI.
 3. **Bloco 3 — Sinks Analíticos e Profiling em Escala Real:**
    - **#12 (`feat(sinks)`):** Contrato `DataSink` (SPI) e conector DuckDB.
    - **#13 (`feat(sinks)`):** Conector PostgreSQL via streaming `COPY` binário.

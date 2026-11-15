@@ -62,7 +62,7 @@ v0.1.0 (Fundação & Motor Rust Zero-Copy)
 #### Bloco 2 — Catálogo Analítico, CLI Unificada e Resiliência Operacional (Em Andamento)
 - [x] **#9** - `feat(catalog): implementar manifesto formal de dados (catalog.json) como contrato analítico de entrega`
 - [x] **#10** - `feat(cli): implementar interface de terminal unificada com subcomandos, renderização dual e suíte de testes tdd` *(consolidando #11)*
-- [ ] **#27** - `feat(network): implementar resiliência com retries exponenciais, decorrelated jitter e validação de payloads da RFB`
+- [x] **#27** - `feat(network): implementar resiliência com retries exponenciais, decorrelated jitter e validação de payloads da RFB`
 - [ ] **#28** - `test(e2e): suite de integração ponta a ponta com golden dataset sintético das 10 tabelas da RFB`
 
 #### Bloco 3 — Sinks Analíticos de Alta Vazão e Profiling Empírico em Larga Escala

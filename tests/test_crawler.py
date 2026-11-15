@@ -1,7 +1,7 @@
 """Testes unitários rigorosos para o crawler WebDAV e metadados de arquivos."""
 
 import httpx
-from cnpydge.network import RemoteFileMetadata, WebDavCrawler
+from cnpydge.network import RemoteFileMetadata, RetryPolicy, WebDavCrawler
 
 SAMPLE_ROOT_PROPFIND: str = """<?xml version="1.0" encoding="utf-8"?>
 <d:multistatus xmlns:d="DAV:">
@@ -315,3 +315,95 @@ def test_crawler_handles_malformed_file_size_in_xml() -> None:
         assert len(files) == 1
         assert files[0].name == "ArquivoTamanhoInvalido.zip"
         assert files[0].size_bytes == 0
+
+
+def test_crawler_retries_on_503_and_succeeds() -> None:
+    """Garante retentativa com decorrelated jitter diante de erros HTTP 503 transitórios."""
+    attempts = 0
+    recorded_delays: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 2:
+            return httpx.Response(503, text="Service Unavailable")
+        return httpx.Response(200, text=SAMPLE_ROOT_PROPFIND)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    policy = RetryPolicy(
+        max_attempts=4,
+        base_delay_seconds=0.5,
+        max_delay_seconds=10.0,
+    )
+    crawler = WebDavCrawler(
+        base_url="https://example.com/webdav",
+        client=client,
+        retry_policy=policy,
+        sleep_fn=recorded_delays.append,
+        random_fn=lambda: 0.5,
+    )
+
+    periods = crawler.list_available_periods()
+    assert periods == ["2026-03", "2026-02", "2026-01"]
+    assert attempts == 3
+    assert len(recorded_delays) == 2
+    assert recorded_delays[0] == 1.0
+    assert recorded_delays[1] == 1.75
+
+
+def test_crawler_retries_on_transport_error_and_succeeds() -> None:
+    """Valida recuperação de falha de transporte (ConnectError) ao listar arquivos do período."""
+    attempts = 0
+    recorded_delays: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.ConnectError("Queda momentânea de TCP", request=request)
+        return httpx.Response(200, text=SAMPLE_PERIOD_PROPFIND)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    policy = RetryPolicy(
+        max_attempts=3,
+        base_delay_seconds=0.25,
+        max_delay_seconds=5.0,
+    )
+    crawler = WebDavCrawler(
+        base_url="https://example.com/webdav",
+        client=client,
+        retry_policy=policy,
+        sleep_fn=recorded_delays.append,
+        random_fn=lambda: 0.5,
+    )
+
+    files = crawler.list_files_by_period("2026-03", include_patterns=["*.zip"])
+    assert len(files) == 2
+    assert attempts == 2
+    assert len(recorded_delays) == 1
+    assert recorded_delays[0] == 0.5
+
+
+def test_crawler_does_not_retry_on_401_unauthorized() -> None:
+    """Garante falha imediata sem retry para status 4xx não-retentável (401 Unauthorized)."""
+    attempts = 0
+    recorded_delays: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(401, text="Unauthorized")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    crawler = WebDavCrawler(
+        base_url="https://example.com/webdav",
+        token="invalid-token",
+        client=client,
+        retry_policy=RetryPolicy(max_attempts=4),
+        sleep_fn=recorded_delays.append,
+        random_fn=lambda: 0.5,
+    )
+
+    assert crawler.list_available_periods() == []
+    assert attempts == 1
+    assert recorded_delays == []

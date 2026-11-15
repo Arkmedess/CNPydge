@@ -1,5 +1,6 @@
-"""Módulo de download em streaming com suporte a retomada (Range) e concorrência."""
+"""Módulo de download em streaming com suporte a retomada (Range), retries e validação."""
 
+import random
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -9,6 +10,12 @@ from typing import Any, Final
 import httpx
 
 from cnpydge.logging import get_logger
+from cnpydge.network.resilience import (
+    NetworkPayloadError,
+    RetryPolicy,
+    execute_with_retry,
+    validate_downloaded_payload,
+)
 
 LOGGER = get_logger("cnpydge.network.downloader")
 
@@ -28,7 +35,11 @@ def _is_already_completed(
         head_resp = client.head(url, auth=auth)
         if head_resp.status_code == 200:
             remote_len = head_resp.headers.get("Content-Length")
-            if remote_len and int(remote_len) == dest_path.stat().st_size:
+            if (
+                remote_len
+                and remote_len.strip().isdigit()
+                and int(remote_len) == dest_path.stat().st_size
+            ):
                 LOGGER.info(
                     "Arquivo '%s' já existe e está íntegro. Download ignorado.",
                     dest_path,
@@ -60,6 +71,99 @@ def _build_range_headers(
     return {}, 0, "wb"
 
 
+def _parse_expected_total_bytes(
+    response: httpx.Response,
+    downloaded_offset: int,
+    is_partial: bool,
+) -> int | None:
+    """Calcula o total esperado em bytes a partir de Content-Length e deslocamento prévio."""
+    content_len_header = response.headers.get("Content-Length")
+    if not content_len_header or not content_len_header.strip().isdigit():
+        return None
+    return int(content_len_header) + (downloaded_offset if is_partial else 0)
+
+
+def _write_stream_chunks(
+    response: httpx.Response,
+    part_path: Path,
+    file_mode: str,
+    downloaded_bytes: int,
+    total_expected_bytes: int | None,
+    chunk_size: int,
+    on_progress: Callable[[int, int | None], None] | None,
+) -> int:
+    """Grava os blocos recebidos do stream HTTP no arquivo temporário `.part`."""
+    with part_path.open(file_mode) as file_handle:
+        for chunk in response.iter_bytes(chunk_size=chunk_size):
+            if not chunk:
+                continue
+            file_handle.write(chunk)
+            downloaded_bytes += len(chunk)
+            if on_progress:
+                on_progress(downloaded_bytes, total_expected_bytes)
+    return downloaded_bytes
+
+
+def _stream_single_download_attempt(
+    http_client: httpx.Client,
+    url: str,
+    part_path: Path,
+    dest_path: Path,
+    auth_kwarg: Any,
+    resume: bool,
+    chunk_size: int,
+    on_progress: Callable[[int, int | None], None] | None,
+    verify_zip_signature: bool,
+) -> int:
+    """Executa uma tentativa individual de download em streaming e valida o payload gravado."""
+    headers, downloaded_bytes, file_mode = _build_range_headers(part_path, resume)
+
+    with http_client.stream("GET", url, auth=auth_kwarg, headers=headers) as response:
+        if response.status_code == 416:
+            part_path.unlink(missing_ok=True)
+            raise NetworkPayloadError(
+                "Servidor rejeitou intervalo HTTP Range (416). Reiniciando download do início.",
+                recoverable=True,
+            )
+        response.raise_for_status()
+
+        is_partial = response.status_code == 206
+        if not is_partial and file_mode == "ab":
+            LOGGER.warning(
+                "Servidor remoto não atendeu HTTP Range (status %d) para '%s'. Reiniciando download do zero.",
+                response.status_code,
+                part_path.name,
+            )
+            file_mode = "wb"
+            downloaded_bytes = 0
+
+        total_expected_bytes = _parse_expected_total_bytes(
+            response=response,
+            downloaded_offset=downloaded_bytes,
+            is_partial=is_partial,
+        )
+        downloaded_bytes = _write_stream_chunks(
+            response=response,
+            part_path=part_path,
+            file_mode=file_mode,
+            downloaded_bytes=downloaded_bytes,
+            total_expected_bytes=total_expected_bytes,
+            chunk_size=chunk_size,
+            on_progress=on_progress,
+        )
+        content_type = response.headers.get("Content-Type")
+
+    validate_downloaded_payload(
+        part_path=part_path,
+        dest_path=dest_path,
+        downloaded_bytes=downloaded_bytes,
+        expected_total_bytes=total_expected_bytes,
+        content_type=content_type,
+        verify_zip_signature=verify_zip_signature,
+    )
+    return downloaded_bytes
+
+
 def download_file(
     url: str,
     destination: str | Path,
@@ -68,8 +172,12 @@ def download_file(
     chunk_size: int = DEFAULT_CHUNK_SIZE_BYTES,
     client: httpx.Client | None = None,
     on_progress: Callable[[int, int | None], None] | None = None,
+    retry_policy: RetryPolicy | None = None,
+    verify_zip_signature: bool = False,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    random_fn: Callable[[], float] = random.random,
 ) -> Path:
-    """Realiza o download de um arquivo remoto via HTTP streaming com atomicidade e resume.
+    """Realiza o download de um arquivo remoto via HTTP streaming com retries e validação.
 
     Args:
         url: URL direta do arquivo remoto no WebDAV/HTTP.
@@ -79,13 +187,18 @@ def download_file(
         chunk_size: Tamanho de cada bloco lido e gravado em disco (padrão: 1 MB).
         client: Cliente HTTP opcional (se None, cria e gerencia uma conexão).
         on_progress: Callback opcional recebendo (bytes_baixados, total_bytes).
+        retry_policy: Política opcional de retentativas exponenciais com decorrelated jitter.
+        verify_zip_signature: Se True, valida magic bytes ZIP (`PK`) em destinos `.zip`.
+        sleep_fn: Função de pausa entre retentativas (para injeção em testes).
+        random_fn: Função geradora de jitter aleatório [0.0, 1.0).
 
     Returns:
         Path do arquivo salvo localmente após validação.
 
     Raises:
-        httpx.HTTPStatusError: Se a resposta HTTP contiver código de erro 4xx ou 5xx.
-        httpx.RequestError: Se ocorrer falha de conexão, timeout ou erro de transporte.
+        httpx.HTTPStatusError: Se a resposta HTTP contiver código de erro não recuperável.
+        httpx.RequestError: Se ocorrer falha de conexão após esgotar retentativas.
+        NetworkPayloadError: Se o payload baixado estiver truncado ou corrompido.
         OSError: Se houver falha de criação de diretórios ou gravação no disco.
     """
     dest_path: Path = Path(destination)
@@ -95,44 +208,30 @@ def download_file(
     managed_client: bool = client is None
     http_client: httpx.Client = client or httpx.Client(timeout=120.0)
     auth_kwarg = auth if auth is not None else httpx.USE_CLIENT_DEFAULT
+    active_policy = retry_policy or RetryPolicy()
 
     try:
         if _is_already_completed(http_client, url, dest_path, auth_kwarg):
             return dest_path
 
-        headers, downloaded_bytes, file_mode = _build_range_headers(part_path, resume)
         start_time: float = time.perf_counter()
-
-        with http_client.stream(
-            "GET", url, auth=auth_kwarg, headers=headers
-        ) as response:
-            response.raise_for_status()
-
-            is_partial: bool = response.status_code == 206
-            if not is_partial and file_mode == "ab":
-                LOGGER.warning(
-                    "Servidor remoto não atendeu HTTP Range (status %d) para '%s'. Reiniciando download do zero.",
-                    response.status_code,
-                    part_path.name,
-                )
-                file_mode = "wb"
-                downloaded_bytes = 0
-
-            content_len_header = response.headers.get("Content-Length")
-            total_expected_bytes: int | None = None
-            if content_len_header:
-                total_expected_bytes = int(content_len_header) + (
-                    downloaded_bytes if is_partial else 0
-                )
-
-            with part_path.open(file_mode) as file_handle:
-                for chunk in response.iter_bytes(chunk_size=chunk_size):
-                    if not chunk:
-                        continue
-                    file_handle.write(chunk)
-                    downloaded_bytes += len(chunk)
-                    if on_progress:
-                        on_progress(downloaded_bytes, total_expected_bytes)
+        downloaded_bytes = execute_with_retry(
+            operation=lambda: _stream_single_download_attempt(
+                http_client=http_client,
+                url=url,
+                part_path=part_path,
+                dest_path=dest_path,
+                auth_kwarg=auth_kwarg,
+                resume=resume,
+                chunk_size=chunk_size,
+                on_progress=on_progress,
+                verify_zip_signature=verify_zip_signature,
+            ),
+            policy=active_policy,
+            operation_name=f"GET {dest_path.name}",
+            sleep_fn=sleep_fn,
+            random_fn=random_fn,
+        )
 
         elapsed: float = max(time.perf_counter() - start_time, 1e-9)
         tput_mb: float = (downloaded_bytes / (1024 * 1024)) / elapsed
@@ -159,6 +258,8 @@ def download_files_concurrently(
     max_workers: int = 4,
     chunk_size: int = DEFAULT_CHUNK_SIZE_BYTES,
     client: httpx.Client | None = None,
+    retry_policy: RetryPolicy | None = None,
+    verify_zip_signature: bool = False,
 ) -> list[Path]:
     """Baixa múltiplos arquivos em paralelo utilizando threads (sem bloqueio de GIL).
 
@@ -168,6 +269,8 @@ def download_files_concurrently(
         max_workers: Número máximo de downloads simultâneos (padrão: 4).
         chunk_size: Tamanho de cada bloco lido e gravado em disco.
         client: Cliente HTTP compartilhado opcional.
+        retry_policy: Política de retentativas aplicada a cada worker individual.
+        verify_zip_signature: Se True, valida magic bytes ZIP em destinos `.zip`.
 
     Returns:
         Lista de caminhos dos arquivos baixados com sucesso.
@@ -175,6 +278,7 @@ def download_files_concurrently(
     Raises:
         httpx.HTTPStatusError: Se qualquer um dos downloads receber status HTTP de erro.
         httpx.RequestError: Se houver falha irrecuperável de rede durante a execução paralela.
+        NetworkPayloadError: Se algum payload recebido falhar na validação de integridade.
         Exception: Repassa qualquer exceção não tratada levantada nos workers.
     """
     LOGGER.info(
@@ -193,6 +297,8 @@ def download_files_concurrently(
                 auth=auth,
                 chunk_size=chunk_size,
                 client=client,
+                retry_policy=retry_policy,
+                verify_zip_signature=verify_zip_signature,
             ): dst
             for url, dst in items
         }

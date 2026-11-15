@@ -8,6 +8,10 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 ## [Unreleased]
 
 ### Adicionado
+- **Resiliência de Rede e Validação de Payloads da RFB (`cnpydge.network.resilience`):**
+  - Política imutável `RetryPolicy` com backoff exponencial por *Decorrelated Jitter*, teto configurável (`max_delay_seconds`) e respeito automático ao cabeçalho `Retry-After` para falhas HTTP transitórias (`408`, `429`, `500`, `502`, `503`, `504`) e erros de transporte.
+  - Integração de retentativas automáticas no `WebDavCrawler` (`PROPFIND`) e em `download_file` / `download_files_concurrently`, com falha imediata para erros não recuperáveis (`401`, `403`, `404`).
+  - Validador de integridade `validate_downloaded_payload` e exceção `NetworkPayloadError` protegendo contra payloads vazios, páginas HTML/XML de manutenção servidas com HTTP `200 OK`, verificação opcional de assinatura binária ZIP (`PK`) e retomada automática via HTTP `Range` quando há truncamento no meio do stream (ou reset limpo em `416 Range Not Satisfiable`).
 - **Interface de Linha de Comando Unificada (`cnpydge.cli`):**
   - Aplicação baseada em Typer e Rich com entrypoint de console `cnpydge` (`[project.scripts]`) e compatibilidade com `python -m cnpydge`.
   - Subcomandos completos: `run`, `convert`, `download`, `catalog` e `inspect` (incluindo verificação de integridade `--verify-checksums`).

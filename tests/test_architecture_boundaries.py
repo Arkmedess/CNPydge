@@ -31,8 +31,10 @@ def test_public_facade_exports_canonical_contracts() -> None:
     expected_symbols = [
         "DataCatalogManifest",
         "DiskRetentionProfile",
+        "NetworkPayloadError",
         "PartitionProcessingRecord",
         "RemoteFileMetadata",
+        "RetryPolicy",
         "RfbPartitionStage",
         "RfbPipelineOrchestrator",
         "RfbTablePartition",
@@ -65,9 +67,13 @@ def test_network_submodule_exports_and_isolation() -> None:
 
     assert hasattr(net, "WebDavCrawler")
     assert hasattr(net, "RemoteFileMetadata")
+    assert hasattr(net, "RetryPolicy")
+    assert hasattr(net, "NetworkPayloadError")
     assert hasattr(net, "download_file")
     assert hasattr(net, "download_files_concurrently")
     assert "WebDavCrawler" in net.__all__
+    assert "RetryPolicy" in net.__all__
+    assert "NetworkPayloadError" in net.__all__
     assert "download_file" in net.__all__
 
 

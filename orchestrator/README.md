@@ -22,17 +22,25 @@ def to_parquet(
 ### B. Descoberta WebDAV (`cnpydge.network.WebDavCrawler`)
 ```python
 class WebDavCrawler:
-    def __init__(self, base_url: str | None = None, token: str | None = None, client: httpx.Client | None = None): ...
+    def __init__(
+        self,
+        base_url: str | None = None,
+        token: str | None = None,
+        client: httpx.Client | None = None,
+        retry_policy: RetryPolicy | None = None,
+    ): ...
     def catalog(self, base_url: str, pattern: str = "*.zip") -> list[RemoteFileMetadata]: ...
 ```
 - Disponível canonicamente em `cnpydge.network` (com alias retrocompatível em `cnpydge.crawler`).
-- Realiza requisições `PROPFIND` com parsing tolerante a múltiplos namespaces XML.
+- Realiza requisições `PROPFIND` com parsing tolerante a múltiplos namespaces XML e retentativas automáticas via `RetryPolicy`.
 - Retorna instâncias imutáveis de `RemoteFileMetadata` contendo nome, URL direta, tamanho em bytes e data da última modificação.
 
-### C. Download em Streaming Concorrente (`cnpydge.network.downloader`)
+### C. Download em Streaming Concorrente & Resiliência (`cnpydge.network.downloader` / `resilience`)
 - Disponível canonicamente em `cnpydge.network` (com alias retrocompatível em `cnpydge.downloader`).
-- `download_file(...) -> Path`: Executa o download atômico em blocos de 1 MB, suportando retomada via cabeçalho HTTP `Range` caso exista um arquivo temporário `.part`.
-- `download_files_concurrently(...) -> list[Path]`: Coordena o download em paralelo de múltiplos arquivos utilizando `ThreadPoolExecutor`.
+- `download_file(...) -> Path`: Executa o download atômico em blocos de 1 MB, suportando retomada via cabeçalho HTTP `Range` caso exista um arquivo temporário `.part`, retentativas automáticas em falhas transitórias (`408`, `429`, `500`, `502`, `503`, `504` e erros de transporte) e validação de integridade de payload.
+- `download_files_concurrently(...) -> list[Path]`: Coordena o download em paralelo de múltiplos arquivos utilizando `ThreadPoolExecutor` com `RetryPolicy` e validação opcional de assinatura ZIP.
+- `RetryPolicy`: Política imutável de backoff exponencial baseada em **Decorrelated Jitter** (padrão AWS) com respeito ao cabeçalho `Retry-After` limitado a `max_delay_seconds`.
+- `NetworkPayloadError`: Exceção explícita lançada quando o payload recebido da RFB apresenta truncamento divergente do `Content-Length` (preservando `.part` para retomada via `Range`), tamanho nulo, página HTML/XML de manutenção servida com `200 OK` ou assinatura binária ZIP (`PK`) inválida quando `verify_zip_signature=True` ou `Content-Type: application/zip`.
 
 ### D. Logging Estruturado e Observabilidade (`cnpydge.logging`)
 - `setup_logging(level=None, handler=None, json_format=None, log_to_file=False, log_dir=None)`:

@@ -104,8 +104,8 @@ class DataCatalogManifest:
         }
 
 
-def _compute_file_sha256(file_path: Path) -> str:
-    """Calcula o digest SHA-256 em streaming para evitar carregar o Parquet em RAM."""
+def compute_file_sha256(file_path: Path) -> str:
+    """Calcula o digest SHA-256 em streaming para evitar carregar o arquivo em RAM."""
     digest = hashlib.sha256()
     with file_path.open("rb") as handle:
         while chunk := handle.read(_SHA256_CHUNK_SIZE_BYTES):
@@ -152,7 +152,7 @@ def _resolve_partition_entry(
         parquet_filename=_resolve_parquet_filename(parquet_path, output_dir),
         rows_converted=record.rows_converted,
         parquet_size_bytes=parquet_path.stat().st_size,
-        sha256=_compute_file_sha256(parquet_path),
+        sha256=compute_file_sha256(parquet_path),
         source_url=record.partition.download_url,
         source_size_bytes=record.partition.size_bytes,
     )

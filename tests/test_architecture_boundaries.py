@@ -98,6 +98,19 @@ def test_catalog_submodule_initialization() -> None:
     assert "write_catalog_manifest" in catalog.__all__
 
 
+def test_cli_submodule_exports() -> None:
+    """Garante que o submódulo cnpydge.cli exponha a aplicação Typer e o entrypoint main."""
+    _ensure_mocked_core()
+    from cnpydge import cli
+
+    assert hasattr(cli, "app")
+    assert hasattr(cli, "main")
+    assert hasattr(cli, "CliFormat")
+    assert hasattr(cli, "LogFormat")
+    assert "app" in cli.__all__
+    assert "main" in cli.__all__
+
+
 def test_legacy_modules_backward_compatibility() -> None:
     """Garante que importações legadas cnpydge.crawler e cnpydge.downloader continuem funcionando."""
     _ensure_mocked_core()

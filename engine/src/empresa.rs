@@ -1,10 +1,13 @@
 //! Representação e validação com tipagem forte dos registros da tabela de Empresas do CNPJ.
 
 use crate::converter::{ConvertErr, TableDescriptor};
-use crate::util::{ErroCampo, clean_quotes, parse_u8, parse_u16, split_csv_line};
+use crate::util::{
+    ErroCampo, clean_quotes, decode_str, opt_str, parse_u8, parse_u16, split_csv_line,
+};
 use arrow::array::{ArrayRef, Float64Builder, StringBuilder, UInt8Builder, UInt16Builder};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use arrow::record_batch::RecordBatch;
+use std::borrow::Cow;
 use std::str;
 use std::sync::Arc;
 
@@ -14,7 +17,7 @@ pub struct Empresa<'a> {
     /// 8 caracteres alfanuméricos do CNPJ básico.
     pub cnpj: &'a [u8],
     /// Razão social tratada da entidade.
-    pub razao: &'a str,
+    pub razao: Cow<'a, str>,
     /// Código numérico da natureza jurídica da entidade.
     pub nat_jur: u16,
     /// Código de qualificação da pessoa física responsável.
@@ -24,7 +27,7 @@ pub struct Empresa<'a> {
     /// Código do porte da empresa (01 Não Informado, 03 EPP, 05 Demais).
     pub porte: u8,
     /// Ente federativo responsável no caso de administração pública.
-    pub ente_fed: Option<&'a str>,
+    pub ente_fed: Option<Cow<'a, str>>,
 }
 
 impl<'a> Empresa<'a> {
@@ -50,19 +53,14 @@ impl<'a> Empresa<'a> {
         }
 
         let razao_bytes: &'a [u8] = clean_quotes(campos[1]);
-        let razao: &'a str = str::from_utf8(razao_bytes).map_err(|_| ErroCampo::TextoInvalido)?;
+        let razao: Cow<'a, str> = decode_str(razao_bytes)?;
 
         let nat_jur: u16 = parse_u16(clean_quotes(campos[2]))?;
         let qualif: u16 = parse_u16(clean_quotes(campos[3]))?;
         let capital: f64 = parse_capital(clean_quotes(campos[4]))?;
         let porte: u8 = parse_u8(clean_quotes(campos[5]))?;
 
-        let ente_fed_raw: &'a [u8] = clean_quotes(campos[6]);
-        let ente_fed: Option<&'a str> = if ente_fed_raw.is_empty() {
-            None
-        } else {
-            Some(str::from_utf8(ente_fed_raw).map_err(|_| ErroCampo::TextoInvalido)?)
-        };
+        let ente_fed: Option<Cow<'a, str>> = opt_str(clean_quotes(campos[6]))?;
 
         Ok(Self {
             cnpj: cnpj_raw,
@@ -135,34 +133,30 @@ impl TableDescriptor for EmpresaDescriptor {
         let mut porte_b: UInt8Builder = UInt8Builder::new();
         let mut ente_fed_b: StringBuilder = StringBuilder::new();
         let mut count: usize = 0;
-        let mut start: usize = 0;
 
-        for (i, &byte) in slice.iter().enumerate() {
-            if byte == b'\n' {
-                let line: &[u8] = &slice[start..i];
-                start = i + 1;
-                if line.is_empty() || (line.len() == 1 && line[0] == b'\r') {
-                    continue;
-                }
-                let Ok(empresa) = Empresa::parse_line(line) else {
-                    continue;
-                };
-                let Ok(cnpj_str) = std::str::from_utf8(empresa.cnpj) else {
-                    continue;
-                };
-
-                cnpj_b.append_value(cnpj_str);
-                razao_b.append_value(empresa.razao);
-                nat_jur_b.append_value(empresa.nat_jur);
-                qualif_b.append_value(empresa.qualif);
-                capital_b.append_value(empresa.capital);
-                porte_b.append_value(empresa.porte);
-                match empresa.ente_fed {
-                    Some(ente) => ente_fed_b.append_value(ente),
-                    None => ente_fed_b.append_null(),
-                }
-                count += 1;
+        for raw_line in slice.split(|&b| b == b'\n') {
+            let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+            if line.is_empty() {
+                continue;
             }
+            let Ok(empresa) = Empresa::parse_line(line) else {
+                continue;
+            };
+            let Ok(cnpj_str) = std::str::from_utf8(empresa.cnpj) else {
+                continue;
+            };
+
+            cnpj_b.append_value(cnpj_str);
+            razao_b.append_value(&empresa.razao);
+            nat_jur_b.append_value(empresa.nat_jur);
+            qualif_b.append_value(empresa.qualif);
+            capital_b.append_value(empresa.capital);
+            porte_b.append_value(empresa.porte);
+            match empresa.ente_fed {
+                Some(ente) => ente_fed_b.append_value(&ente),
+                None => ente_fed_b.append_null(),
+            }
+            count += 1;
         }
         if count == 0 {
             return Ok(None);
@@ -191,7 +185,7 @@ mod tests {
         let empresa: Empresa<'_> = Empresa::parse_line(line).expect("Valid line");
 
         assert_eq!(empresa.cnpj, b"12345678");
-        assert_eq!(empresa.razao, "EMPRESA EXEMPLO LTDA");
+        assert_eq!(empresa.razao.as_ref(), "EMPRESA EXEMPLO LTDA");
         assert_eq!(empresa.nat_jur, 2062);
         assert_eq!(empresa.qualif, 49);
         assert_eq!(empresa.capital, 10000.50);
@@ -220,7 +214,7 @@ mod tests {
         let empresa: Empresa<'_> = Empresa::parse_line(line).expect("Valid line with ente fed");
 
         assert_eq!(empresa.cnpj, b"87654321");
-        assert_eq!(empresa.ente_fed, Some("BRASILIA"));
+        assert_eq!(empresa.ente_fed.as_deref(), Some("BRASILIA"));
     }
 
     #[test]
@@ -230,7 +224,7 @@ mod tests {
         let empresa: Empresa<'_> = Empresa::parse_line(line).expect("Valid alphanumeric CNPJ");
 
         assert_eq!(empresa.cnpj, b"12ABC345");
-        assert_eq!(empresa.razao, "EMPRESA INOVADORA LTDA");
+        assert_eq!(empresa.razao.as_ref(), "EMPRESA INOVADORA LTDA");
     }
 
     #[test]
@@ -246,5 +240,23 @@ mod tests {
             .expect("some batch");
         assert_eq!(batch.num_rows(), 1);
         assert_eq!(batch.num_columns(), 7);
+    }
+
+    #[test]
+    fn test_empresa_latin1_and_last_line_without_newline() {
+        let desc = EmpresaDescriptor;
+        let csv_data = b"\"12345678\";\"COM\xC9RCIO S\xC3O PAULO\";\"2062\";\"49\";\"1000,00\";\"03\";\"\"\r\n\"87654321\";\"IND\xDASTRIA BEL\xC9M\";\"2062\";\"49\";\"2000,00\";\"05\";\"BRAS\xCDLIA\"";
+        let batch = desc
+            .build_batch(csv_data)
+            .expect("build batch")
+            .expect("some batch");
+        assert_eq!(batch.num_rows(), 2);
+        let razoes = batch
+            .column(1)
+            .as_any()
+            .downcast_ref::<arrow::array::StringArray>()
+            .expect("StringArray");
+        assert_eq!(razoes.value(0), "COMÉRCIO SÃO PAULO");
+        assert_eq!(razoes.value(1), "INDÚSTRIA BELÉM");
     }
 }

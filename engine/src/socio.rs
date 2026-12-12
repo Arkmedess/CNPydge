@@ -2,12 +2,13 @@
 
 use crate::converter::{ConvertErr, TableDescriptor};
 use crate::util::{
-    ErroCampo, clean_quotes, opt_str, parse_opt_u16, parse_u8, parse_u16, parse_u32, split_csv_line,
+    ErroCampo, clean_quotes, decode_str, opt_str, parse_opt_u16, parse_u8, parse_u16, parse_u32,
+    split_csv_line,
 };
 use arrow::array::{ArrayRef, StringBuilder, UInt8Builder, UInt16Builder, UInt32Builder};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use arrow::record_batch::RecordBatch;
-use std::str;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 /// Registro validado e fortemente tipado de um Sócio da Receita Federal.
@@ -18,9 +19,9 @@ pub struct Socio<'a> {
     /// Identificador do tipo de sócio (1 PJ, 2 PF, 3 Estrangeiro).
     pub tipo_socio: u8,
     /// Nome do sócio ou razão social da pessoa jurídica sócia.
-    pub nome: &'a str,
+    pub nome: Cow<'a, str>,
     /// CPF descaracterizado ou CNPJ do sócio.
-    pub doc_socio: &'a str,
+    pub doc_socio: Cow<'a, str>,
     /// Código da qualificação societária (sócio, administrador, etc.).
     pub qualif: u16,
     /// Data de ingresso na sociedade no formato numérico YYYYMMDD.
@@ -28,9 +29,9 @@ pub struct Socio<'a> {
     /// Código do país de residência no caso de sócio estrangeiro.
     pub pais: Option<u16>,
     /// CPF descaracterizado do representante legal (se aplicável).
-    pub rep_legal: Option<&'a str>,
+    pub rep_legal: Option<Cow<'a, str>>,
     /// Nome do representante legal (se aplicável).
-    pub nome_rep: Option<&'a str>,
+    pub nome_rep: Option<Cow<'a, str>>,
     /// Código de qualificação do representante legal (se aplicável).
     pub qualif_rep: Option<u16>,
     /// Código correspondente à faixa etária do integrante societário (1 a 9).
@@ -60,17 +61,14 @@ impl<'a> Socio<'a> {
         }
 
         let tipo_socio: u8 = parse_u8(clean_quotes(campos[1]))?;
-        let nome_raw: &'a [u8] = clean_quotes(campos[2]);
-        let nome: &'a str = str::from_utf8(nome_raw).map_err(|_| ErroCampo::TextoInvalido)?;
-
-        let doc_raw: &'a [u8] = clean_quotes(campos[3]);
-        let doc_socio: &'a str = str::from_utf8(doc_raw).map_err(|_| ErroCampo::TextoInvalido)?;
+        let nome: Cow<'a, str> = decode_str(clean_quotes(campos[2]))?;
+        let doc_socio: Cow<'a, str> = decode_str(clean_quotes(campos[3]))?;
 
         let qualif: u16 = parse_u16(clean_quotes(campos[4]))?;
         let data_entrada: u32 = parse_u32(clean_quotes(campos[5]))?;
         let pais: Option<u16> = parse_opt_u16(clean_quotes(campos[6]))?;
-        let rep_legal: Option<&'a str> = opt_str(clean_quotes(campos[7]))?;
-        let nome_rep: Option<&'a str> = opt_str(clean_quotes(campos[8]))?;
+        let rep_legal: Option<Cow<'a, str>> = opt_str(clean_quotes(campos[7]))?;
+        let nome_rep: Option<Cow<'a, str>> = opt_str(clean_quotes(campos[8]))?;
         let qualif_rep: Option<u16> = parse_opt_u16(clean_quotes(campos[9]))?;
         let faixa_etaria: u8 = parse_u8(clean_quotes(campos[10]))?;
 
@@ -132,47 +130,43 @@ impl TableDescriptor for SocioDescriptor {
         let mut qualif_rep_b: UInt16Builder = UInt16Builder::new();
         let mut faixa_b: UInt8Builder = UInt8Builder::new();
         let mut count: usize = 0;
-        let mut start: usize = 0;
 
-        for (i, &byte) in slice.iter().enumerate() {
-            if byte == b'\n' {
-                let line: &[u8] = &slice[start..i];
-                start = i + 1;
-                if line.is_empty() || (line.len() == 1 && line[0] == b'\r') {
-                    continue;
-                }
-                let Ok(socio) = Socio::parse_line(line) else {
-                    continue;
-                };
-                let Ok(cnpj_str) = std::str::from_utf8(socio.cnpj) else {
-                    continue;
-                };
-
-                cnpj_b.append_value(cnpj_str);
-                tipo_socio_b.append_value(socio.tipo_socio);
-                nome_b.append_value(socio.nome);
-                doc_b.append_value(socio.doc_socio);
-                qualif_b.append_value(socio.qualif);
-                data_b.append_value(socio.data_entrada);
-                match socio.pais {
-                    Some(p) => pais_b.append_value(p),
-                    None => pais_b.append_null(),
-                }
-                match socio.rep_legal {
-                    Some(r) => rep_legal_b.append_value(r),
-                    None => rep_legal_b.append_null(),
-                }
-                match socio.nome_rep {
-                    Some(n) => nome_rep_b.append_value(n),
-                    None => nome_rep_b.append_null(),
-                }
-                match socio.qualif_rep {
-                    Some(q) => qualif_rep_b.append_value(q),
-                    None => qualif_rep_b.append_null(),
-                }
-                faixa_b.append_value(socio.faixa_etaria);
-                count += 1;
+        for raw_line in slice.split(|&b| b == b'\n') {
+            let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+            if line.is_empty() {
+                continue;
             }
+            let Ok(socio) = Socio::parse_line(line) else {
+                continue;
+            };
+            let Ok(cnpj_str) = std::str::from_utf8(socio.cnpj) else {
+                continue;
+            };
+
+            cnpj_b.append_value(cnpj_str);
+            tipo_socio_b.append_value(socio.tipo_socio);
+            nome_b.append_value(&socio.nome);
+            doc_b.append_value(&socio.doc_socio);
+            qualif_b.append_value(socio.qualif);
+            data_b.append_value(socio.data_entrada);
+            match socio.pais {
+                Some(p) => pais_b.append_value(p),
+                None => pais_b.append_null(),
+            }
+            match socio.rep_legal {
+                Some(r) => rep_legal_b.append_value(&r),
+                None => rep_legal_b.append_null(),
+            }
+            match socio.nome_rep {
+                Some(n) => nome_rep_b.append_value(&n),
+                None => nome_rep_b.append_null(),
+            }
+            match socio.qualif_rep {
+                Some(q) => qualif_rep_b.append_value(q),
+                None => qualif_rep_b.append_null(),
+            }
+            faixa_b.append_value(socio.faixa_etaria);
+            count += 1;
         }
         if count == 0 {
             return Ok(None);
@@ -205,13 +199,13 @@ mod tests {
 
         assert_eq!(socio.cnpj, b"12ABC345");
         assert_eq!(socio.tipo_socio, 2);
-        assert_eq!(socio.nome, "MARIA SILVA");
-        assert_eq!(socio.doc_socio, "***123456**");
+        assert_eq!(socio.nome.as_ref(), "MARIA SILVA");
+        assert_eq!(socio.doc_socio.as_ref(), "***123456**");
         assert_eq!(socio.qualif, 49);
         assert_eq!(socio.data_entrada, 20200115);
         assert_eq!(socio.pais, None);
-        assert_eq!(socio.rep_legal, Some("***000000**"));
-        assert_eq!(socio.nome_rep, Some("JOSE SILVA"));
+        assert_eq!(socio.rep_legal.as_deref(), Some("***000000**"));
+        assert_eq!(socio.nome_rep.as_deref(), Some("JOSE SILVA"));
         assert_eq!(socio.qualif_rep, Some(5));
         assert_eq!(socio.faixa_etaria, 5);
     }
@@ -243,5 +237,23 @@ mod tests {
             .expect("some batch");
         assert_eq!(batch.num_rows(), 1);
         assert_eq!(batch.num_columns(), 11);
+    }
+
+    #[test]
+    fn test_socio_latin1_and_last_line_without_newline() {
+        let desc = SocioDescriptor;
+        let csv_data = b"\"12ABC345\";\"2\";\"JO\xC3O DA CONCEI\xC7\xC3O\";\"***123456**\";\"49\";\"20200115\";\"\";\"***000000**\";\"JOS\xC9 SILVA\";\"05\";\"5\"\r\n\"87654321\";\"2\";\"IN\xCAS MENDON\xC7A\";\"***654321**\";\"49\";\"20210101\";\"\";\"\";\"\";\"\";\"4\"";
+        let batch = desc
+            .build_batch(csv_data)
+            .expect("build batch")
+            .expect("some batch");
+        assert_eq!(batch.num_rows(), 2);
+        let nomes = batch
+            .column(2)
+            .as_any()
+            .downcast_ref::<arrow::array::StringArray>()
+            .expect("StringArray");
+        assert_eq!(nomes.value(0), "JOÃO DA CONCEIÇÃO");
+        assert_eq!(nomes.value(1), "INÊS MENDONÇA");
     }
 }

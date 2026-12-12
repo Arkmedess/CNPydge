@@ -5,16 +5,17 @@ use crate::util::{ErroCampo, clean_quotes, opt_str, parse_opt_u32, split_csv_lin
 use arrow::array::{ArrayRef, StringBuilder, UInt32Builder};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use arrow::record_batch::RecordBatch;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 /// Registro validado e fortemente tipado da tabela Simples / MEI da Receita Federal.
 #[derive(Debug, PartialEq)]
 pub struct Simples<'a> {
     pub cnpj_basico: &'a [u8],
-    pub opcao_simples: Option<&'a str>,
+    pub opcao_simples: Option<Cow<'a, str>>,
     pub data_opcao_simples: Option<u32>,
     pub data_exclusao_simples: Option<u32>,
-    pub opcao_mei: Option<&'a str>,
+    pub opcao_mei: Option<Cow<'a, str>>,
     pub data_opcao_mei: Option<u32>,
     pub data_exclusao_mei: Option<u32>,
 }
@@ -89,34 +90,29 @@ impl TableDescriptor for SimplesDescriptor {
         let mut dt_exc_mei_b = UInt32Builder::new();
 
         let mut row_count: usize = 0;
-        let mut start: usize = 0;
 
-        for (i, &byte) in slice.iter().enumerate() {
-            if byte == b'\n' {
-                let line: &[u8] = &slice[start..i];
-                start = i + 1;
-                let line = line.strip_suffix(b"\r").unwrap_or(line);
-                if line.is_empty() {
-                    continue;
-                }
-
-                let Ok(simples) = Simples::parse_line(line) else {
-                    continue;
-                };
-                let Ok(cnpj_str) = std::str::from_utf8(simples.cnpj_basico) else {
-                    continue;
-                };
-
-                cnpj_b.append_value(cnpj_str);
-                append_opt_str(&mut opc_simples_b, simples.opcao_simples);
-                append_opt_u32(&mut dt_opc_simples_b, simples.data_opcao_simples);
-                append_opt_u32(&mut dt_exc_simples_b, simples.data_exclusao_simples);
-                append_opt_str(&mut opc_mei_b, simples.opcao_mei);
-                append_opt_u32(&mut dt_opc_mei_b, simples.data_opcao_mei);
-                append_opt_u32(&mut dt_exc_mei_b, simples.data_exclusao_mei);
-
-                row_count += 1;
+        for raw_line in slice.split(|&b| b == b'\n') {
+            let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+            if line.is_empty() {
+                continue;
             }
+
+            let Ok(simples) = Simples::parse_line(line) else {
+                continue;
+            };
+            let Ok(cnpj_str) = std::str::from_utf8(simples.cnpj_basico) else {
+                continue;
+            };
+
+            cnpj_b.append_value(cnpj_str);
+            append_opt_str(&mut opc_simples_b, simples.opcao_simples);
+            append_opt_u32(&mut dt_opc_simples_b, simples.data_opcao_simples);
+            append_opt_u32(&mut dt_exc_simples_b, simples.data_exclusao_simples);
+            append_opt_str(&mut opc_mei_b, simples.opcao_mei);
+            append_opt_u32(&mut dt_opc_mei_b, simples.data_opcao_mei);
+            append_opt_u32(&mut dt_exc_mei_b, simples.data_exclusao_mei);
+
+            row_count += 1;
         }
 
         if row_count == 0 {
@@ -138,9 +134,9 @@ impl TableDescriptor for SimplesDescriptor {
 }
 
 #[inline]
-fn append_opt_str(b: &mut StringBuilder, val: Option<&str>) {
+fn append_opt_str(b: &mut StringBuilder, val: Option<Cow<'_, str>>) {
     match val {
-        Some(v) => b.append_value(v),
+        Some(v) => b.append_value(&v),
         None => b.append_null(),
     }
 }
@@ -162,10 +158,10 @@ mod tests {
         let line = b"\"12345678\";\"S\";\"20200101\";\"20211231\";\"N\";\"\";\"\"";
         let reg = Simples::parse_line(line).expect("Valid simples line");
         assert_eq!(reg.cnpj_basico, b"12345678");
-        assert_eq!(reg.opcao_simples, Some("S"));
+        assert_eq!(reg.opcao_simples.as_deref(), Some("S"));
         assert_eq!(reg.data_opcao_simples, Some(20200101));
         assert_eq!(reg.data_exclusao_simples, Some(20211231));
-        assert_eq!(reg.opcao_mei, Some("N"));
+        assert_eq!(reg.opcao_mei.as_deref(), Some("N"));
         assert_eq!(reg.data_opcao_mei, None);
         assert_eq!(reg.data_exclusao_mei, None);
     }
@@ -201,5 +197,16 @@ mod tests {
 
         assert_eq!(batch.num_rows(), 1);
         assert_eq!(batch.num_columns(), 7);
+    }
+
+    #[test]
+    fn test_simples_last_line_without_newline() {
+        let descriptor = SimplesDescriptor;
+        let csv_data = b"\"12345678\";\"S\";\"20200101\";\"\";\"N\";\"\";\"\"\r\n\"87654321\";\"N\";\"\";\"\";\"S\";\"20210101\";\"\"";
+        let batch = descriptor
+            .build_batch(csv_data)
+            .expect("Sucesso ao construir batch de Simples")
+            .expect("RecordBatch não nulo");
+        assert_eq!(batch.num_rows(), 2);
     }
 }

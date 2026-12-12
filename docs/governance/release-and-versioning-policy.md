@@ -29,7 +29,7 @@ A rastreabilidade histórica do repositório foi formalmente auditada e vinculad
 | :--- | :--- | :--- | :--- | :--- |
 | **`v0.1.0`** | `b00181c` | 2026-09-20 | `v0.1.0 - Setup & Fundação` (Closed) | Motor Rust (`_core`), leitor mmap zero-copy, suporte às 10 tabelas da RFB, crawler WebDAV, download em streaming e ADRs 0001 a 0005. |
 | **`v0.2.0`** | `ed98769` | 2026-10-03 | `v0.2.0 - Pipeline Integrado & Esteira Unitária` (Closed) | Esteira com rolling eviction, descarte imediato (~2-3 GB disco no pico), manifesto de checkpoints JSON, perfis de retenção e ADR-0006. |
-| **`v0.3.0`** | *Em conclusão* | 2026-11-15 | `v0.3.0 - Interface de Linha de Comando (CLI) & Observabilidade` (Open) | **Bloco 1:** logging/observabilidade (#22), descritores SOLID (#23, ADR-0007), reorganização de módulos (#8) e Docker multi-stage rootless. **Bloco 2:** catálogo `catalog.json` (#9), CLI Typer (#10/#11), resiliência de rede (#27) e suíte E2E Golden Dataset das 10 tabelas (#28). |
+| **`v0.3.0`** | *Release v0.3.0* | 2026-12-12 | `v0.3.0 - Interface de Linha de Comando (CLI) & Observabilidade` (Closed) | **Bloco 1:** logging/observabilidade (#22), descritores SOLID (#23, ADR-0007), reorganização de módulos (#8) e Docker multi-stage rootless. **Bloco 2:** catálogo `catalog.json` (#9), CLI Typer (#10/#11), resiliência de rede (#27) e suíte E2E Golden Dataset das 10 tabelas (#28), além de compatibilidade Latin-1 e janelas Parquet. |
 
 ---
 

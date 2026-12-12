@@ -7,6 +7,8 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
 ### Adicionado
 - **Suíte E2E Hermética e Golden Dataset das 10 Tabelas (`tests/e2e/`, `tests/fixtures/synthetic_rfb_dataset/`):**
   - Gerador determinístico e 10 arquivos `.zip` versionados cobrindo todas as entidades da RFB (`Empresas`, `Estabelecimentos`, `Socios`, `Simples`, `Cnaes`, `Motivos`, `Municipios`, `Naturezas`, `Paises` e `Qualificacoes`) com casos de borda (CNPJ alfanumérico, zeros à esquerda, vírgula decimal, acentuação UTF-8 e nulos).
@@ -69,6 +71,12 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - **Documentação e Usabilidade (`README.md`):**
   - Reestruturação separando com clareza os modos de uso (CLI via `python -m cnpydge`, Docker & Docker Compose e uso programático em Python).
   - Unificação do bloco de testes e qualidade sem notas legadas de runtime e atualização da topologia do repositório.
+
+### Corrigido
+- **Compatibilidade com Dados Reais da RFB e Consumo de Memória (`engine`):**
+  - Suporte automático a texto em `ISO-8859-1` e `Windows-1252` via `decode_str`, mantendo caminho rápido *zero-allocation* para ASCII/UTF-8 válido e preservando registros acentuados das tabelas da Receita Federal.
+  - Preservação da última linha de CSVs sem `\n` final nos descritores de `Empresas`, `Sócios`, `Estabelecimentos` e `Simples`.
+  - Gravação Parquet em janelas limitadas de memória (`to_parquet_windowed`, janelas de `num_threads × 8 MB`), evitando acúmulo de todos os `RecordBatch`es em RAM antes da escrita.
 
 ## [0.2.0] - 2026-09-30
 

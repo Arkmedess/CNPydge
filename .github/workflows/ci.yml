@@ -75,7 +75,7 @@ jobs:
         run: uv run --with maturin maturin develop
 
       - name: Executar testes em Python com cobertura
-        run: uv run pytest --cov=cnpydge --cov-fail-under=80
+        run: uv run pytest --cov=cnpydge --cov-fail-under=90
 
   build:
     name: Build & Smoke Test

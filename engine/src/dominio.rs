@@ -1,19 +1,19 @@
 //! Representação e validação tipada de tabelas de domínio/apoio da Receita Federal.
 
 use crate::converter::{ConvertErr, TableDescriptor};
-use crate::util::{ErroCampo, clean_quotes, parse_u16, parse_u32};
+use crate::util::{ErroCampo, clean_quotes, decode_str, parse_u16, parse_u32};
 use arrow::array::{ArrayRef, StringBuilder, UInt16Builder, UInt32Builder};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use arrow::record_batch::RecordBatch;
+use std::borrow::Cow;
 use std::marker::PhantomData;
-use std::str;
 use std::sync::Arc;
 
 /// Registro validado e fortemente tipado de tabela de domínio/lookup.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Dominio<'a, T> {
     pub codigo: T,
-    pub descricao: &'a str,
+    pub descricao: Cow<'a, str>,
 }
 
 #[inline]
@@ -37,8 +37,7 @@ impl<'a> Dominio<'a, u32> {
     pub fn parse_line(line: &'a [u8]) -> Result<Self, ErroCampo> {
         let (raw_cod, raw_desc) = split_two_fields(line)?;
         let codigo = parse_u32(clean_quotes(raw_cod))?;
-        let descricao =
-            str::from_utf8(clean_quotes(raw_desc)).map_err(|_| ErroCampo::TextoInvalido)?;
+        let descricao = decode_str(clean_quotes(raw_desc))?;
         Ok(Self { codigo, descricao })
     }
 }
@@ -54,8 +53,7 @@ impl<'a> Dominio<'a, u16> {
     pub fn parse_line(line: &'a [u8]) -> Result<Self, ErroCampo> {
         let (raw_cod, raw_desc) = split_two_fields(line)?;
         let codigo = parse_u16(clean_quotes(raw_cod))?;
-        let descricao =
-            str::from_utf8(clean_quotes(raw_desc)).map_err(|_| ErroCampo::TextoInvalido)?;
+        let descricao = decode_str(clean_quotes(raw_desc))?;
         Ok(Self { codigo, descricao })
     }
 }
@@ -116,7 +114,7 @@ impl TableDescriptor for DominioDescriptor<u32> {
                 continue;
             };
             cod_b.append_value(dom.codigo);
-            desc_b.append_value(dom.descricao);
+            desc_b.append_value(&dom.descricao);
             row_count += 1;
         }
 
@@ -160,7 +158,7 @@ impl TableDescriptor for DominioDescriptor<u16> {
                 continue;
             };
             cod_b.append_value(dom.codigo);
-            desc_b.append_value(dom.descricao);
+            desc_b.append_value(&dom.descricao);
             row_count += 1;
         }
 
@@ -182,7 +180,10 @@ mod tests {
         let line = b"\"6201501\";\"DESENVOLVIMENTO DE PROGRAMAS DE COMPUTADOR\"";
         let reg = Dominio::<u32>::parse_line(line).expect("Valid dominio u32");
         assert_eq!(reg.codigo, 6201501);
-        assert_eq!(reg.descricao, "DESENVOLVIMENTO DE PROGRAMAS DE COMPUTADOR");
+        assert_eq!(
+            reg.descricao.as_ref(),
+            "DESENVOLVIMENTO DE PROGRAMAS DE COMPUTADOR"
+        );
     }
 
     #[test]
@@ -190,7 +191,7 @@ mod tests {
         let line = b"\"7107\";\"SAO PAULO\"";
         let reg = Dominio::<u16>::parse_line(line).expect("Valid dominio u16");
         assert_eq!(reg.codigo, 7107);
-        assert_eq!(reg.descricao, "SAO PAULO");
+        assert_eq!(reg.descricao.as_ref(), "SAO PAULO");
     }
 
     #[test]
@@ -222,5 +223,38 @@ mod tests {
             .expect("RecordBatch não nulo");
         assert_eq!(batch.num_rows(), 1);
         assert_eq!(batch.num_columns(), 2);
+    }
+
+    #[test]
+    fn test_dominio_latin1_accented_descriptions() {
+        let csv_u16 = b"\"7107\";\"S\xC3O PAULO\"\r\n\"3304\";\"NITER\xD3I\"";
+        let batch_u16 = MUNICIPIOS_DESCRIPTOR
+            .build_batch(csv_u16)
+            .expect("batch u16")
+            .expect("some batch u16");
+        assert_eq!(batch_u16.num_rows(), 2);
+        let desc_u16 = batch_u16
+            .column(1)
+            .as_any()
+            .downcast_ref::<arrow::array::StringArray>()
+            .expect("StringArray");
+        assert_eq!(desc_u16.value(0), "SÃO PAULO");
+        assert_eq!(desc_u16.value(1), "NITERÓI");
+
+        let csv_u32 = b"\"6201501\";\"DESENVOLVIMENTO E MANUTEN\xC7\xC3O DE PROGRAMAS\"";
+        let batch_u32 = CNAES_DESCRIPTOR
+            .build_batch(csv_u32)
+            .expect("batch u32")
+            .expect("some batch u32");
+        assert_eq!(batch_u32.num_rows(), 1);
+        let desc_u32 = batch_u32
+            .column(1)
+            .as_any()
+            .downcast_ref::<arrow::array::StringArray>()
+            .expect("StringArray");
+        assert_eq!(
+            desc_u32.value(0),
+            "DESENVOLVIMENTO E MANUTENÇÃO DE PROGRAMAS"
+        );
     }
 }

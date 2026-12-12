@@ -190,3 +190,78 @@ def test_to_parquet_municipios_schema_integrity(
     assert rows == 1
     assert dst.is_file()
     assert dst.stat().st_size > 0
+
+
+def test_to_parquet_iso8859_1_accented_rows_preserved(tmp_path: Path) -> None:
+    """Garante que CSVs da RFB em ISO-8859-1 sejam preservados como UTF-8 no Parquet."""
+    import pyarrow.parquet as pq
+
+    cases = [
+        (
+            "empresas",
+            '"12345678";"COMÉRCIO SÃO JOÃO LTDA";"2062";"49";"1500,50";"03";""\n',
+            "razao_social",
+            "COMÉRCIO SÃO JOÃO LTDA",
+        ),
+        (
+            "socios",
+            '"12345678";"2";"JOÃO DA CONCEIÇÃO";"***123456**";"49";"20200115";"";"***000000**";"JOSÉ SILVA";"05";"5"\n',
+            "nome_socio",
+            "JOÃO DA CONCEIÇÃO",
+        ),
+        (
+            "estabelecimentos",
+            '"12345678";"0001";"95";"1";"CAFÉ SÃO JOSÉ";"02";"20210510";"00";"";"";"20210510";"6201501";"";"PRAÇA";"DA SÉ";"10";"";"CENTRO";"01001000";"SP";"7107";"";"";"";"";"";"";"";"";""\n',
+            "nome_fantasia",
+            "CAFÉ SÃO JOSÉ",
+        ),
+        (
+            "municipios",
+            '"7107";"SÃO PAULO"\n',
+            "descricao",
+            "SÃO PAULO",
+        ),
+    ]
+
+    for kind, content, col_name, expected_value in cases:
+        src = tmp_path / f"{kind}_latin1.csv"
+        dst = tmp_path / f"{kind}_latin1.parquet"
+        src.write_bytes(content.encode("latin-1"))
+
+        rows = cnpydge.to_parquet(src, dst, kind=kind)
+        assert rows == 1, f"Falha ao converter linha Latin-1 para {kind}"
+        table = pq.read_table(dst)
+        assert table.num_rows == 1
+        assert table[col_name][0].as_py() == expected_value
+
+
+def test_to_parquet_preserves_last_line_without_trailing_newline(
+    tmp_path: Path,
+) -> None:
+    """Garante que a última linha sem '\\n' final seja processada em todas as entidades."""
+    cases = [
+        (
+            "empresas",
+            '"12345678";"EMPRESA UM";"2062";"49";"100,00";"03";""\r\n"87654321";"EMPRESA DOIS";"2062";"49";"200,00";"05";""',
+        ),
+        (
+            "socios",
+            '"12345678";"2";"SOCIO UM";"***111111**";"49";"20200101";"";"";"";"";"4"\r\n"87654321";"2";"SOCIO DOIS";"***222222**";"49";"20200101";"";"";"";"";"5"',
+        ),
+        (
+            "estabelecimentos",
+            '"12345678";"0001";"95";"1";"MATRIZ";"02";"20210510";"00";"";"";"20210510";"6201501";"";"RUA";"UM";"1";"";"CENTRO";"01001000";"SP";"7107";"";"";"";"";"";"";"";"";""\r\n"87654321";"0001";"10";"1";"FILIAL";"02";"20210510";"00";"";"";"20210510";"6201501";"";"RUA";"DOIS";"2";"";"CENTRO";"01001000";"SP";"7107";"";"";"";"";"";"";"";"";""',
+        ),
+        (
+            "simples",
+            '"12345678";"S";"20200101";"";"N";"";""\r\n"87654321";"N";"";"";"S";"20210101";""',
+        ),
+    ]
+
+    for kind, content in cases:
+        src = tmp_path / f"{kind}_no_eof_nl.csv"
+        dst = tmp_path / f"{kind}_no_eof_nl.parquet"
+        src.write_bytes(content.encode("utf-8"))
+
+        rows = cnpydge.to_parquet(src, dst, kind=kind)
+        assert rows == 2, f"Última linha sem newline perdida para {kind}"

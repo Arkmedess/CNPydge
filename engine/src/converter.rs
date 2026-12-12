@@ -134,6 +134,8 @@ impl TableKind {
     }
 }
 
+const DEFAULT_TARGET_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+
 /// Pipeline unificado de conversão de CSV para Parquet em alta vazão.
 ///
 /// ### Parâmetros
@@ -151,38 +153,62 @@ pub fn to_parquet<P1: AsRef<Path>, P2: AsRef<Path>>(
     dst: P2,
     kind: TableKind,
 ) -> Result<usize, ConvertErr> {
+    to_parquet_windowed(src, dst, kind, DEFAULT_TARGET_CHUNK_BYTES)
+}
+
+/// Converte um arquivo CSV para Parquet processando em janelas limitadas de memória.
+///
+/// Cada janela processa no máximo `num_threads` chunks de `target_chunk_bytes` em paralelo
+/// e libera os `RecordBatch`es após gravá-los no `ArrowWriter`, evitando acúmulo de RAM
+/// proporcional ao arquivo inteiro.
+pub(crate) fn to_parquet_windowed<P1: AsRef<Path>, P2: AsRef<Path>>(
+    src: P1,
+    dst: P2,
+    kind: TableKind,
+    target_chunk_bytes: usize,
+) -> Result<usize, ConvertErr> {
     let reader: MmapReader = MmapReader::from_path(src)?;
     if reader.is_empty() {
         return Ok(0);
     }
 
-    let num_threads: usize = rayon::current_num_threads().max(1);
-    let boundaries: Vec<(usize, usize)> = reader.chunk_boundaries(num_threads);
     let bytes: &[u8] = reader.as_bytes();
+    let num_threads: usize = rayon::current_num_threads().max(1);
+    let chunk_bytes: usize = target_chunk_bytes.max(1);
+    let total_chunks: usize = bytes.len().div_ceil(chunk_bytes).max(num_threads);
+    let boundaries: Vec<(usize, usize)> = reader.chunk_boundaries(total_chunks);
+    let dst_path: &Path = dst.as_ref();
 
-    let batches: Vec<RecordBatch> = boundaries
-        .par_iter()
-        .filter_map(|&(start, end)| {
-            let chunk_slice: &[u8] = &bytes[start..end];
-            kind.build_batch(chunk_slice).ok().flatten()
-        })
-        .collect();
+    let mut writer: Option<ArrowWriter<File>> = None;
+    let mut total_rows: usize = 0;
 
-    let total_rows: usize = batches.iter().map(|b: &RecordBatch| b.num_rows()).sum();
-    if total_rows == 0 {
-        return Ok(0);
+    for window in boundaries.chunks(num_threads) {
+        let wave_batches: Vec<RecordBatch> = window
+            .par_iter()
+            .filter_map(|&(start, end)| kind.build_batch(&bytes[start..end]).transpose())
+            .collect::<Result<Vec<RecordBatch>, ConvertErr>>()?;
+
+        for batch in &wave_batches {
+            if batch.num_rows() == 0 {
+                continue;
+            }
+            if writer.is_none() {
+                let file: File = File::create(dst_path)?;
+                let props: WriterProperties = WriterProperties::builder()
+                    .set_compression(Compression::SNAPPY)
+                    .build();
+                writer = Some(ArrowWriter::try_new(file, kind.schema(), Some(props))?);
+            }
+            if let Some(active_writer) = writer.as_mut() {
+                active_writer.write(batch)?;
+            }
+            total_rows += batch.num_rows();
+        }
     }
 
-    let file: File = File::create(dst)?;
-    let props: WriterProperties = WriterProperties::builder()
-        .set_compression(Compression::SNAPPY)
-        .build();
-
-    let mut writer: ArrowWriter<File> = ArrowWriter::try_new(file, kind.schema(), Some(props))?;
-    for batch in &batches {
-        writer.write(batch)?;
+    if let Some(active_writer) = writer {
+        active_writer.close()?;
     }
-    writer.close()?;
 
     Ok(total_rows)
 }
@@ -316,5 +342,55 @@ mod tests {
 
         let _ = std::fs::remove_file(csv);
         let _ = std::fs::remove_file(parquet);
+    }
+
+    #[test]
+    fn test_windowed_to_parquet_multi_wave_streaming() {
+        let temp_dir: std::path::PathBuf = std::env::temp_dir();
+        let csv: std::path::PathBuf = temp_dir.join("test_windowed_empresas.csv");
+        let parquet: std::path::PathBuf = temp_dir.join("test_windowed_empresas.parquet");
+        let _ = std::fs::remove_file(&parquet);
+
+        let mut payload = Vec::new();
+        for idx in 0..50 {
+            payload.extend_from_slice(
+                format!("\"{idx:08}\";\"COM\u{00C9}RCIO S\u{00C3}O PAULO {idx}\";\"2062\";\"49\";\"1000,50\";\"03\";\"\"")
+                    .chars()
+                    .map(|ch| ch as u8)
+                    .collect::<Vec<u8>>()
+                    .as_slice(),
+            );
+            if idx < 49 {
+                payload.push(b'\n');
+            }
+        }
+        std::fs::write(&csv, &payload).expect("Write csv");
+
+        let rows: usize =
+            to_parquet_windowed(&csv, &parquet, TableKind::Empresas, 128).expect("Convert");
+        assert_eq!(rows, 50);
+        let bytes = std::fs::read(&parquet).expect("Read parquet");
+        assert!(bytes.len() > 8);
+        assert_eq!(&bytes[..4], b"PAR1");
+        assert_eq!(&bytes[bytes.len() - 4..], b"PAR1");
+
+        let _ = std::fs::remove_file(csv);
+        let _ = std::fs::remove_file(parquet);
+    }
+
+    #[test]
+    fn test_windowed_to_parquet_all_invalid_lines_creates_no_file() {
+        let temp_dir: std::path::PathBuf = std::env::temp_dir();
+        let csv: std::path::PathBuf = temp_dir.join("test_windowed_invalid.csv");
+        let parquet: std::path::PathBuf = temp_dir.join("test_windowed_invalid.parquet");
+        let _ = std::fs::remove_file(&parquet);
+
+        std::fs::write(&csv, b"linha_invalida_1\nlinha_invalida_2\n").expect("Write csv");
+        let rows: usize =
+            to_parquet_windowed(&csv, &parquet, TableKind::Empresas, 128).expect("Convert");
+        assert_eq!(rows, 0);
+        assert!(!parquet.exists());
+
+        let _ = std::fs::remove_file(csv);
     }
 }

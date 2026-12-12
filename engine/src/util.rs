@@ -1,5 +1,6 @@
 //! Utilitários de parsing de campos e remoção de delimitadores com zero-copy.
 
+use std::borrow::Cow;
 use std::str;
 
 /// Erros estritos de validação e parsing de campos.
@@ -178,24 +179,63 @@ pub fn parse_opt_u32(bytes: &[u8]) -> Result<Option<u32>, ErroCampo> {
     }
 }
 
-/// Converte fatia de bytes opcional em Option<&str>.
+const CP1252_80_9F: [char; 32] = [
+    '\u{20AC}', '\u{0081}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{008D}', '\u{017D}', '\u{008F}',
+    '\u{0090}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{009D}', '\u{017E}', '\u{0178}',
+];
+
+#[cold]
+fn decode_latin1_to_utf8(bytes: &[u8]) -> Result<String, ErroCampo> {
+    let mut out = String::with_capacity(bytes.len() + bytes.len() / 8);
+    for &b in bytes {
+        match b {
+            0x00 => return Err(ErroCampo::TextoInvalido),
+            0x80..=0x9F => out.push(CP1252_80_9F[(b - 0x80) as usize]),
+            _ => out.push(b as char),
+        }
+    }
+    Ok(out)
+}
+
+/// Decodifica fatia de bytes para string UTF-8, aceitando ISO-8859-1/Windows-1252 como fallback.
 ///
 /// ### Parâmetros
-/// - `bytes`: Fatia de bytes UTF-8 ou vazia.
+/// - `bytes`: Fatia bruta de bytes extraída de campo textual do CSV.
 ///
 /// ### Retorno
-/// `Ok(Some(&str))` se contiver texto válido, `Ok(None)` se vazia.
+/// `Cow::Borrowed` em caminho rápido zero-allocation para ASCII/UTF-8 válido ou `Cow::Owned` convertido.
 ///
 /// ### Erros
-/// Retorna `ErroCampo::TextoInvalido` caso a fatia não seja UTF-8 válida.
+/// Retorna `ErroCampo::TextoInvalido` caso a fatia contenha byte nulo (`0x00`).
 #[inline]
-pub fn opt_str(bytes: &[u8]) -> Result<Option<&str>, ErroCampo> {
+pub fn decode_str(bytes: &[u8]) -> Result<Cow<'_, str>, ErroCampo> {
+    if let Ok(utf8) = str::from_utf8(bytes) {
+        if utf8.as_bytes().contains(&0) {
+            return Err(ErroCampo::TextoInvalido);
+        }
+        return Ok(Cow::Borrowed(utf8));
+    }
+    decode_latin1_to_utf8(bytes).map(Cow::Owned)
+}
+
+/// Converte fatia de bytes opcional em Option<Cow<str>>.
+///
+/// ### Parâmetros
+/// - `bytes`: Fatia de bytes UTF-8, ISO-8859-1/Windows-1252 ou vazia.
+///
+/// ### Retorno
+/// `Ok(Some(Cow<str>))` se contiver texto válido, `Ok(None)` se vazia.
+///
+/// ### Erros
+/// Retorna `ErroCampo::TextoInvalido` caso a fatia contenha byte nulo ou falhe na decodificação.
+#[inline]
+pub fn opt_str(bytes: &[u8]) -> Result<Option<Cow<'_, str>>, ErroCampo> {
     if bytes.is_empty() {
         Ok(None)
     } else {
-        str::from_utf8(bytes)
-            .map(Some)
-            .map_err(|_| ErroCampo::TextoInvalido)
+        decode_str(bytes).map(Some)
     }
 }
 
@@ -229,5 +269,37 @@ mod tests {
         assert_eq!(parse_opt_u16(b"123").unwrap(), Some(123));
         assert_eq!(parse_opt_u32(b"").unwrap(), None);
         assert_eq!(parse_opt_u32(b"987654").unwrap(), Some(987654));
+    }
+
+    #[test]
+    fn test_decode_str_utf8_latin1_and_cp1252() {
+        assert_eq!(
+            decode_str(b"EMPRESA EXEMPLO").unwrap().as_ref(),
+            "EMPRESA EXEMPLO"
+        );
+        assert_eq!(
+            decode_str("COMÉRCIO DE CAFÉ".as_bytes()).unwrap().as_ref(),
+            "COMÉRCIO DE CAFÉ"
+        );
+        assert_eq!(
+            decode_str(b"S\xC3O PAULO COM\xC9RCIO E PARTICIPA\xC7\xD5ES")
+                .unwrap()
+                .as_ref(),
+            "SÃO PAULO COMÉRCIO E PARTICIPAÇÕES"
+        );
+        assert_eq!(
+            decode_str(b"CAF\xC9 \x96 MATRIZ").unwrap().as_ref(),
+            "CAFÉ \u{2013} MATRIZ"
+        );
+        assert_eq!(decode_str(b"ABC\x00DEF"), Err(ErroCampo::TextoInvalido));
+    }
+
+    #[test]
+    fn test_opt_str_latin1_and_empty() {
+        assert_eq!(opt_str(b"").unwrap(), None);
+        assert_eq!(
+            opt_str(b"BRAS\xCDLIA").unwrap().as_deref(),
+            Some("BRASÍLIA")
+        );
     }
 }

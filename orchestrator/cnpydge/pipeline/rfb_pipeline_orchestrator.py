@@ -198,6 +198,7 @@ class RfbPipelineOrchestrator:
                 self._output_dir / "catalog.json",
             )
             if self._sink is not None:
+                self._restore_sink_partitions(self._sink, results)
                 self._sink.finalize(manifest)
         except Exception:
             if self._sink is not None:
@@ -213,10 +214,7 @@ class RfbPipelineOrchestrator:
 
     def _notify_sink_partition(self, record: PartitionProcessingRecord) -> None:
         """Notifica o DataSink injetado sobre uma partição concluída ou restaurada do checkpoint."""
-        if (
-            self._sink is None
-            or record.stage != RfbPartitionStage.CONVERSION_COMPLETED
-        ):
+        if self._sink is None or record.stage != RfbPartitionStage.CONVERSION_COMPLETED:
             return
         parquet_path = (
             record.parquet_output_path
@@ -229,6 +227,33 @@ class RfbPipelineOrchestrator:
             parquet_path,
             record.rows_converted,
         )
+
+    def _restore_sink_partitions(
+        self, sink: DataSink, records: list[PartitionProcessingRecord]
+    ) -> None:
+        """Devolve ao sink as partições antigas das tabelas tocadas nesta execução.
+
+        O sink recria cada tabela do zero; sem isso, uma execução parcial a encolheria.
+        """
+        processed = {record.partition.remote_filename for record in records}
+        touched = {record.partition.table_canonical_name for record in records}
+        for (
+            name,
+            table,
+            parquet,
+            rows,
+        ) in self._checkpoint_store.list_completed_outputs():
+            if name in processed or table not in touched:
+                continue
+            parquet_path = self._output_dir / parquet.name
+            if not parquet_path.is_file():
+                LOGGER.warning(
+                    "Parquet de '%s' não existe mais; fora do banco: '%s'",
+                    name,
+                    parquet_path,
+                )
+                continue
+            sink.consume_partition(table, parquet_path, rows)
 
     def _resolve_skipped_record(
         self,

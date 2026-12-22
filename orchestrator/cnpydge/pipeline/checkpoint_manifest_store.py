@@ -84,6 +84,14 @@ class JsonCheckpointManifestStore:
             == RfbPartitionStage.CONVERSION_COMPLETED
         )
 
+    def list_completed_outputs(self) -> list[tuple[str, str, Path, int]]:
+        """Lista (arquivo remoto, tabela, Parquet, linhas) das partições já concluídas."""
+        return [
+            (name, entry["table"], Path(entry["parquet_path"]), entry["rows_converted"])
+            for name, entry in self._state.items()
+            if entry.get("parquet_path") and self.is_partition_completed(name)
+        ]
+
     def get_completed_record(
         self, partition: RfbTablePartition
     ) -> PartitionProcessingRecord | None:

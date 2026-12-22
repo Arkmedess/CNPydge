@@ -53,6 +53,10 @@ class PipelineCheckpointStore(Protocol):
         """Recupera os metadados consolidados de uma partição já convertida, se disponível."""
         ...
 
+    def list_completed_outputs(self) -> list[tuple[str, str, Path, int]]:
+        """Lista (arquivo remoto, tabela, Parquet, linhas) das partições já concluídas."""
+        ...
+
 
 class RfbArchiveExtractor(Protocol):
     """Contrato declarativo para extração atômica de arquivos da Receita Federal."""

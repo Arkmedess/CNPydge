@@ -8,14 +8,12 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Final
+from typing import Any
 
 from cnpydge.logging import get_logger
 from cnpydge.sinks.base_sink import DataSink
 
 LOGGER = get_logger("cnpydge.sinks.duckdb")
-
-_INDEX_CANDIDATE_COLUMNS: Final[tuple[str, ...]] = ("cnpj_basico", "codigo")
 
 
 class Mode(StrEnum):
@@ -185,14 +183,12 @@ class DuckDbSink(DataSink):
                 )
 
     def finalize(self, catalog_manifest: Any) -> None:
-        """Cria índices nas tabelas físicas, confirma a transação e fecha o banco."""
+        """Confirma a transação e fecha o banco."""
         del catalog_manifest
         with self._lock:
             conn = self._require_connection()
             try:
                 with self._translating_errors("finalizar a carga"):
-                    if self._mode == Mode.PHYSICAL_TABLES:
-                        self._create_physical_indexes(conn)
                     conn.execute("COMMIT")
                 LOGGER.info(
                     "DuckDbSink finalizado com sucesso em '%s' (%d tabela(s)).",
@@ -246,30 +242,6 @@ class DuckDbSink(DataSink):
             conn.execute(f"DROP VIEW {quoted_table}")
         elif self._mode == Mode.EXTERNAL_VIEWS and existing_type == "BASE TABLE":
             conn.execute(f"DROP TABLE {quoted_table}")
-
-    def _create_physical_indexes(self, conn: Any) -> None:
-        """Cria índices nas colunas-chave canônicas das tabelas físicas materializadas."""
-        for table_name in sorted(self._ingested_tables):
-            columns = {
-                str(row[0])
-                for row in conn.execute(
-                    "SELECT column_name FROM information_schema.columns "
-                    "WHERE table_schema = current_schema() AND table_name = ?",
-                    [table_name],
-                ).fetchall()
-            }
-            key_column = next(
-                (col for col in _INDEX_CANDIDATE_COLUMNS if col in columns),
-                None,
-            )
-            if key_column is None:
-                continue
-            index_ident = _quote_identifier(f"idx_{table_name}_{key_column}")
-            table_ident = _quote_identifier(table_name)
-            column_ident = _quote_identifier(key_column)
-            conn.execute(
-                f"CREATE INDEX {index_ident} ON {table_ident} ({column_ident})"
-            )
 
     def _close_connection(self, conn: Any) -> None:
         """Limpa estruturas da transação e encerra graciosamente a conexão DuckDB."""

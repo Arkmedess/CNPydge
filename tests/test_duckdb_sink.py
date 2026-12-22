@@ -4,7 +4,7 @@ Cobre 100% de cnpydge.sinks (linhas e branches), incluindo:
 - Contrato abstrato DataSink (ABC).
 - Cenários BDD: Mode.EXTERNAL_VIEWS (zero-copy, < 5 MB, múltiplas partições em diretório plano)
   e rollback transacional sem estado parcial (banco novo e banco pré-existente).
-- Mode.PHYSICAL_TABLES com criação de tabelas físicas colunares, índices em colunas-chave e
+- Mode.PHYSICAL_TABLES com criação de tabelas físicas colunares, sem índices secundários e
   transição limpa entre VIEW e BASE TABLE.
 - Escape seguro de caminhos e identificadores SQL com espaços, aspas simples e aspas duplas.
 - Idempotência em reexecuções, retomada de partições via checkpoint sob Rolling Eviction,
@@ -133,10 +133,10 @@ def test_bdd_external_views_creates_cnpj_duckdb_counts_rows_and_stays_under_5mb(
         assert type_row == ("VIEW",)
 
 
-def test_physical_tables_materializes_data_creates_indexes_and_switches_modes(
+def test_physical_tables_materializes_data_without_indexes_and_switches_modes(
     tmp_path: Path,
 ) -> None:
-    """Valida Mode.PHYSICAL_TABLES, criação de índices e transição limpa entre VIEW e BASE TABLE."""
+    """Valida Mode.PHYSICAL_TABLES, ausência de índices e transição limpa entre VIEW e BASE TABLE."""
     parquet_dir = tmp_path / "parquets"
     db_file = tmp_path / "analitico" / "custom.duckdb"
 
@@ -176,14 +176,8 @@ def test_physical_tables_materializes_data_creates_indexes_and_switches_modes(
         assert conn.execute("SELECT COUNT(*) FROM empresas").fetchone() == (3,)
         assert conn.execute("SELECT COUNT(*) FROM cnaes").fetchone() == (2,)
         assert conn.execute("SELECT COUNT(*) FROM notas").fetchone() == (1,)
-        indexes = {
-            (row[0], row[1])
-            for row in conn.execute(
-                "SELECT table_name, index_name FROM duckdb_indexes()"
-            ).fetchall()
-        }
-        assert ("empresas", "idx_empresas_cnpj_basico") in indexes
-        assert ("cnaes", "idx_cnaes_codigo") in indexes
+        # Índice ART custou 2,6x em disco e ~500 MB a mais de RAM na carga de 4M linhas.
+        assert conn.execute("SELECT COUNT(*) FROM duckdb_indexes()").fetchone() == (0,)
 
     # 3. Converte de volta BASE TABLE -> VIEW para validar o caminho simétrico de substituição
     back_to_view = DuckDbSink(mode=Mode.EXTERNAL_VIEWS)

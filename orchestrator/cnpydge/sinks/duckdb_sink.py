@@ -28,6 +28,18 @@ class Mode(StrEnum):
 DuckDbSinkMode = Mode
 DEFAULT_MEMORY_LIMIT = "5GB"
 _ORDER_CANDIDATE_COLUMNS: tuple[str, ...] = ("cnpj_basico", "codigo")
+_ACTIVE_TABLE = "estabelecimentos_ativos"
+_ACTIVE_STATUS_CODE = 2
+_ACTIVE_COLUMNS: tuple[str, ...] = (
+    "uf",
+    "municipio",
+    "cnae_fiscal_principal",
+    "cnpj_basico",
+    "cnpj_ordem",
+    "cnpj_dv",
+    "nome_fantasia",
+)
+_ACTIVE_ORDER = "uf, cnae_fiscal_principal, municipio, cnpj_basico"
 
 
 def _normalize_memory_limit(memory_limit: str | None) -> str | None:
@@ -297,6 +309,7 @@ class DuckDbSink(DataSink):
                 with self._translating_errors("finalizar a carga"):
                     if self._mode == Mode.PHYSICAL_TABLES:
                         self._materialize_physical_tables(conn)
+                    self._refresh_active_establishments(conn)
                     conn.execute("COMMIT")
                 elapsed = max(time.perf_counter() - start, 1e-9)
                 total_rows = sum(self._table_rows.values())
@@ -414,6 +427,27 @@ class DuckDbSink(DataSink):
                     "rows_per_second": round(table_rows / elapsed, 2),
                 },
             )
+
+    def _refresh_active_establishments(self, conn: Any) -> None:
+        """Recria a tabela enxuta de empresas ativas sempre que estabelecimentos for recarregada.
+
+        Filtros por UF e atividade nela custam uma fração do que custam na tabela completa.
+        """
+        if "estabelecimentos" not in self._ingested_tables:
+            return
+        conn.execute(f"DROP TABLE IF EXISTS {_ACTIVE_TABLE}")
+        columns = set(self._table_columns.get("estabelecimentos", ()))
+        if not columns.issuperset((*_ACTIVE_COLUMNS, "situacao_cadastral")):
+            return
+        start = time.perf_counter()
+        conn.execute(
+            f"CREATE TABLE {_ACTIVE_TABLE} AS "
+            f"SELECT {', '.join(_ACTIVE_COLUMNS)} FROM estabelecimentos "
+            f"WHERE situacao_cadastral = {_ACTIVE_STATUS_CODE} ORDER BY {_ACTIVE_ORDER}"
+        )
+        LOGGER.info(
+            "Tabela '%s' criada em %.3fs.", _ACTIVE_TABLE, time.perf_counter() - start
+        )
 
     def _cleanup_failed_init(
         self,

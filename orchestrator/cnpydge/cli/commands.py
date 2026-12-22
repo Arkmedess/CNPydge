@@ -34,6 +34,7 @@ from cnpydge.cli.signals import (
 )
 from cnpydge.logging import setup_logging
 from cnpydge.network.crawler import WebDavCrawler
+from cnpydge.network.rfb_source import RFB_WEBDAV_URL
 from cnpydge.pipeline.partition_models import (
     DiskRetentionProfile,
     PartitionProcessingRecord,
@@ -41,7 +42,7 @@ from cnpydge.pipeline.partition_models import (
 from cnpydge.pipeline.webdav_partition_discovery import WebDavPartitionDiscoveryProvider
 from cnpydge.sinks import DuckDbSink, DuckDbSinkMode
 
-DEFAULT_RFB_BASE_URL: Final[str] = "https://dadosabertos.rfb.gov.br/CNPJ/"
+DEFAULT_RFB_BASE_URL: Final[str] = RFB_WEBDAV_URL
 _COMMANDS_PANEL: Final[str] = "Comandos disponíveis:"
 
 

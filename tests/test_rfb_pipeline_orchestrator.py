@@ -193,7 +193,7 @@ def test_public_run_pipeline_wrapper(tmp_path: Path) -> None:
         )
         assert res == []
         mock_run.assert_called_once_with(
-            base_url="https://dadosabertos.rfb.gov.br/CNPJ/",
+            base_url="https://arquivos.receitafederal.gov.br/public.php/webdav",
             table_filter=["empresas"],
             max_partitions=2,
         )

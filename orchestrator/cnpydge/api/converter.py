@@ -6,6 +6,7 @@ from typing import Final, Literal
 
 from cnpydge import _core
 from cnpydge.logging import get_logger
+from cnpydge.network.rfb_source import RFB_WEBDAV_URL
 from cnpydge.pipeline import (
     DiskRetentionProfile,
     PartitionProcessingRecord,
@@ -141,7 +142,7 @@ def run_pipeline(
     output_dir: str | Path,
     tables: list[str] | None = None,
     profile: DiskRetentionProfile = DiskRetentionProfile.BALANCED_ROLLING_EVICTION,
-    base_url: str = "https://dadosabertos.rfb.gov.br/CNPJ/",
+    base_url: str = RFB_WEBDAV_URL,
     max_partitions: int | None = None,
     sink: DataSink | None = None,
 ) -> list[PartitionProcessingRecord]:

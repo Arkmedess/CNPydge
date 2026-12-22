@@ -8,6 +8,7 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 ## [Unreleased]
 
 ### Corrigido
+- **Nenhum download funcionava:** o endereço padrão da Receita saiu do ar e o atual exige autenticação. O padrão agora é o compartilhamento público oficial; `CNPYDGE_WEBDAV_TOKEN` substitui o identificador se ele mudar.
 - **Base nova da Receita era ignorada:** o checkpoint reconhecia partições só pelo nome, que se repete todo mês. Agora considera endereço, tamanho e data de modificação; o DuckDB não mistura meses. Checkpoints de versões anteriores são reprocessados uma vez, e um armazenamento de checkpoint próprio precisa implementar `is_current`.
 
 ## [0.4.0-alpha.2] - 2026-12-22

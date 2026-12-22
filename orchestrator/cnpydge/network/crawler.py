@@ -14,6 +14,7 @@ import httpx
 
 from cnpydge.logging import get_logger
 from cnpydge.network.resilience import RetryPolicy, execute_with_retry
+from cnpydge.network.rfb_source import share_auth_for
 
 LOGGER = get_logger("cnpydge.network.crawler")
 
@@ -117,7 +118,7 @@ class WebDavCrawler:
             response = self.client.request(
                 "PROPFIND",
                 url,
-                auth=self.auth,
+                auth=self.auth or share_auth_for(url),
                 headers={"Depth": "1"},
             )
             response.raise_for_status()

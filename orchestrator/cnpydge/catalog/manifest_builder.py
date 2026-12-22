@@ -12,6 +12,7 @@ from typing import Any, Final
 
 from cnpydge._core import version as _core_version
 from cnpydge.logging import get_logger
+from cnpydge.network.rfb_source import RFB_WEBDAV_URL
 from cnpydge.pipeline.partition_models import (
     PartitionProcessingRecord,
     RfbPartitionStage,
@@ -182,7 +183,7 @@ def _aggregate_tables(
 def build_catalog_manifest(
     records: Sequence[PartitionProcessingRecord],
     output_directory: str | Path,
-    source_url: str = "https://dadosabertos.rfb.gov.br/CNPJ/",
+    source_url: str = RFB_WEBDAV_URL,
     retention_profile: str = "balanced_rolling_eviction",
     generated_at: str | None = None,
     engine_version: str | None = None,

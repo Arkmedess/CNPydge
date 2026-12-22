@@ -16,6 +16,7 @@ from cnpydge.network.resilience import (
     execute_with_retry,
     validate_downloaded_payload,
 )
+from cnpydge.network.rfb_source import share_auth_for
 
 LOGGER = get_logger("cnpydge.network.downloader")
 
@@ -207,7 +208,7 @@ def download_file(
 
     managed_client: bool = client is None
     http_client: httpx.Client = client or httpx.Client(timeout=120.0)
-    auth_kwarg = auth if auth is not None else httpx.USE_CLIENT_DEFAULT
+    auth_kwarg = auth or share_auth_for(url) or httpx.USE_CLIENT_DEFAULT
     active_policy = retry_policy or RetryPolicy()
 
     try:

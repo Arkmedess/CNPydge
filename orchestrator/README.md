@@ -55,7 +55,7 @@ def run_pipeline(
     output_dir: str | Path,
     tables: list[str] | None = None,
     profile: DiskRetentionProfile = DiskRetentionProfile.BALANCED_ROLLING_EVICTION,
-    base_url: str = "https://dadosabertos.rfb.gov.br/CNPJ/",
+    base_url: str = "https://arquivos.receitafederal.gov.br/public.php/webdav",
     max_partitions: int | None = None,
     sink: DataSink | None = None,
 ) -> list[PartitionProcessingRecord]: ...
@@ -72,7 +72,7 @@ def run_pipeline(
 def build_catalog_manifest(
     records: Sequence[PartitionProcessingRecord],
     output_directory: str | Path,
-    source_url: str = "https://dadosabertos.rfb.gov.br/CNPJ/",
+    source_url: str = "https://arquivos.receitafederal.gov.br/public.php/webdav",
     retention_profile: str = "balanced_rolling_eviction",
     generated_at: str | None = None,
     engine_version: str | None = None,

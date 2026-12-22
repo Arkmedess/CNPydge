@@ -314,6 +314,7 @@ def test_orchestrator_custom_discovery_provider_injection(tmp_path: Path) -> Non
 
 def test_orchestrator_depends_only_on_abstract_datasink_contract(
     tmp_path: Path,
+    sample_empresa_csv_content: str,
 ) -> None:
     """Valida injeção polimórfica de qualquer DataSink no orquestrador e em cnpydge.run_pipeline (DIP)."""
     from typing import Any
@@ -339,8 +340,10 @@ def test_orchestrator_depends_only_on_abstract_datasink_contract(
 
     out_dir = tmp_path / "out_dip"
     out_dir.mkdir(parents=True)
+    seed_csv = tmp_path / "seed_empresas.csv"
+    seed_csv.write_text(sample_empresa_csv_content, encoding="utf-8")
     fallback_pq = out_dir / "empresas0.parquet"
-    fallback_pq.write_bytes(b"PAR1")
+    cnpydge.to_parquet(seed_csv, fallback_pq, kind="empresas")
 
     partition = RfbTablePartition(
         remote_filename="Empresas0.zip",

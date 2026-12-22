@@ -13,6 +13,7 @@ from typing import Any, Final
 from cnpydge._core import version as _core_version
 from cnpydge.logging import get_logger
 from cnpydge.network.rfb_source import RFB_WEBDAV_URL
+from cnpydge.pipeline.parquet_integrity import validate_completed_parquet
 from cnpydge.pipeline.partition_models import (
     PartitionProcessingRecord,
     RfbPartitionStage,
@@ -147,6 +148,7 @@ def _resolve_partition_entry(
         )
         return None
 
+    validate_completed_parquet(parquet_path, record.partition.table_canonical_name)
     return CatalogPartitionEntry(
         remote_filename=record.partition.remote_filename,
         table=record.partition.table_canonical_name,

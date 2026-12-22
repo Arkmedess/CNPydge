@@ -11,6 +11,7 @@ import cnpydge
 from cnpydge.catalog import build_catalog_manifest, write_catalog_manifest
 from cnpydge.logging import get_logger
 from cnpydge.network import WebDavCrawler, download_file
+from cnpydge.network.rfb_source import RFB_WEBDAV_URL
 from cnpydge.pipeline.checkpoint_manifest_store import JsonCheckpointManifestStore
 from cnpydge.pipeline.disk_cleanup_policy import create_disk_cleanup_policy
 from cnpydge.pipeline.partition_models import (
@@ -320,7 +321,7 @@ class RfbPipelineOrchestrator:
 
     def run_pipeline(
         self,
-        base_url: str = "https://dadosabertos.rfb.gov.br/CNPJ/",
+        base_url: str = RFB_WEBDAV_URL,
         table_filter: list[str] | None = None,
         max_partitions: int | None = None,
     ) -> list[PartitionProcessingRecord]:

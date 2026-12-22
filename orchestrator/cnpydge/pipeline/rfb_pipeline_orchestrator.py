@@ -20,6 +20,7 @@ from cnpydge.pipeline.partition_models import (
     PartitionProcessingRecord,
     RfbPartitionStage,
     RfbTablePartition,
+    validate_confined_parquet_path,
 )
 from cnpydge.pipeline.pipeline_contracts import (
     DiskCleanupPolicy,
@@ -124,7 +125,8 @@ class RfbPipelineOrchestrator:
         self._checkpoint_store: PipelineCheckpointStore = (
             checkpoint_store
             or JsonCheckpointManifestStore(
-                self._output_dir / "pipeline_checkpoint.json"
+                self._output_dir / "pipeline_checkpoint.json",
+                output_directory=self._output_dir,
             )
         )
         self._extractor: RfbArchiveExtractor = (
@@ -499,6 +501,7 @@ class RfbPipelineOrchestrator:
             else self._output_dir
             / f"{Path(record.partition.remote_filename).stem.lower()}.parquet"
         )
+        validate_confined_parquet_path(parquet_path, self._output_dir)
         self._consume_with_telemetry(
             self._sink,
             _SinkLoadItem(
@@ -535,7 +538,9 @@ class RfbPipelineOrchestrator:
             # Partições de outro mês ficam de fora: a tabela nunca mistura bases.
             if name in processed or table not in touched or snapshot not in snapshots:
                 continue
-            parquet_path = self._output_dir / parquet.name
+            parquet_path = validate_confined_parquet_path(
+                Path(parquet), self._output_dir
+            )
             if not parquet_path.is_file():
                 LOGGER.warning(
                     "Parquet de '%s' não existe mais; fora do banco: '%s'",
@@ -563,11 +568,17 @@ class RfbPipelineOrchestrator:
         if callable(completed_getter):
             completed_record = completed_getter(partition)
             if isinstance(completed_record, PartitionProcessingRecord):
+                if completed_record.parquet_output_path is not None:
+                    validate_confined_parquet_path(
+                        completed_record.parquet_output_path, self._output_dir
+                    )
                 return completed_record
 
         fallback_record.stage = RfbPartitionStage.CONVERSION_COMPLETED
-        fallback_parquet = (
-            self._output_dir / f"{Path(partition.remote_filename).stem.lower()}.parquet"
+        fallback_parquet = validate_confined_parquet_path(
+            self._output_dir
+            / f"{Path(partition.remote_filename).stem.lower()}.parquet",
+            self._output_dir,
         )
         if fallback_parquet.is_file():
             fallback_record.parquet_output_path = fallback_parquet

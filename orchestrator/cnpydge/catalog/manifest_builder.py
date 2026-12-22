@@ -16,6 +16,7 @@ from cnpydge.network.rfb_source import RFB_WEBDAV_URL
 from cnpydge.pipeline.partition_models import (
     PartitionProcessingRecord,
     RfbPartitionStage,
+    validate_confined_parquet_path,
 )
 
 LOGGER = get_logger("cnpydge.catalog.manifest_builder")
@@ -115,11 +116,9 @@ def compute_file_sha256(file_path: Path) -> str:
 
 
 def _resolve_parquet_filename(parquet_path: Path, output_dir: Path) -> str:
-    """Retorna o caminho relativo POSIX da partição quando contida no diretório de saída."""
-    try:
-        return parquet_path.resolve().relative_to(output_dir.resolve()).as_posix()
-    except ValueError:
-        return parquet_path.name
+    """Retorna o caminho relativo POSIX da partição validada dentro do diretório de saída."""
+    validate_confined_parquet_path(parquet_path, output_dir)
+    return parquet_path.resolve().relative_to(output_dir.resolve()).as_posix()
 
 
 def _resolve_partition_entry(
@@ -136,6 +135,7 @@ def _resolve_partition_entry(
         else output_dir
         / f"{Path(record.partition.remote_filename).stem.lower()}.parquet"
     )
+    validate_confined_parquet_path(parquet_path, output_dir)
     if not parquet_path.is_file():
         if record.rows_converted > 0:
             raise FileNotFoundError(

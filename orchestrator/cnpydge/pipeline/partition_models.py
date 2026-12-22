@@ -38,6 +38,29 @@ def validate_safe_remote_filename(filename: str) -> str:
     return filename
 
 
+def validate_confined_parquet_path(parquet_path: Path, output_dir: Path) -> Path:
+    """Garante que o arquivo Parquet não seja link simbólico e esteja dentro de output_dir."""
+    raw_str = str(parquet_path)
+    if not raw_str.strip() or "\x00" in raw_str or ".." in parquet_path.parts:
+        raise ValueError(
+            f"Caminho Parquet inválido ou fora do diretório de saída '{output_dir}': '{parquet_path}'."
+        )
+    if parquet_path.is_symlink():
+        raise ValueError(
+            f"Arquivo Parquet recusado por ser link simbólico: '{parquet_path}'."
+        )
+    resolved_output = output_dir.resolve()
+    resolved_candidate = parquet_path.resolve()
+    if (
+        resolved_candidate == resolved_output
+        or not resolved_candidate.is_relative_to(resolved_output)
+    ):
+        raise ValueError(
+            f"Caminho Parquet '{parquet_path}' está fora do diretório de saída '{output_dir}'."
+        )
+    return parquet_path
+
+
 @dataclass(frozen=True, slots=True)
 class RfbTablePartition:
     """Metadados imutáveis de uma partição de tabela remota da Receita Federal."""

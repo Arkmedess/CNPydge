@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import resource
 import statistics
 import sys
 import tempfile
@@ -15,10 +14,16 @@ from typing import Any
 
 import cnpydge
 
+try:
+    import resource
+except ImportError:  # Windows não tem o módulo
+    resource = None
+
 BYTES_PER_MB = 1024 * 1024
 SLA_MIN_ROWS_PER_SECOND = 150_000.0
-SLA_MAX_RSS_MB = 1500.0
-SLA_MAX_TEMP_DISK_MB = 3000.0
+# Os tetos da issue #15 são em GB (10^9 bytes); as métricas são em MiB.
+SLA_MAX_RSS_MB = 1_500_000_000 / BYTES_PER_MB
+SLA_MAX_TEMP_DISK_MB = 3_000_000_000 / BYTES_PER_MB
 
 
 def _empresa_row(idx: int) -> str:
@@ -67,8 +72,8 @@ ROW_GENERATORS: dict[str, Callable[[int], str]] = {
 }
 
 
-def read_peak_rss_mb() -> float:
-    """Lê o pico de memória física residente (VmHWM) do processo em MiB."""
+def read_peak_rss_mb() -> float | None:
+    """Lê o pico de memória residente do processo em MiB; `None` se indisponível."""
     status_path = Path("/proc/self/status")
     if status_path.is_file():
         for line in status_path.read_text(
@@ -78,8 +83,12 @@ def read_peak_rss_mb() -> float:
                 parts = line.split()
                 if len(parts) >= 2 and parts[1].isdigit():
                     return int(parts[1]) / 1024.0
-    ru_maxrss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return ru_maxrss_kb / 1024.0
+    if resource is None:
+        return None
+    max_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # macOS informa bytes; Linux e BSD informam KiB.
+    units_per_mb = BYTES_PER_MB if sys.platform == "darwin" else 1024
+    return max_rss / units_per_mb
 
 
 def _write_synthetic_latin1_csv(path: Path, table: str, rows: int) -> int:
@@ -111,13 +120,12 @@ def _benchmark_table(
     """Executa aquecimento e medições para uma tabela e remove os artefatos ao final."""
     csv_path = work_dir / f"{table}.csv"
     parquet_path = work_dir / f"{table}.parquet"
-    csv_bytes = _write_synthetic_latin1_csv(csv_path, table, rows)
-
     durations_s: list[float] = []
     parquet_bytes = 0
-    peak_temp_bytes = csv_bytes
 
     try:
+        csv_bytes = _write_synthetic_latin1_csv(csv_path, table, rows)
+        peak_temp_bytes = csv_bytes
         for _ in range(warmup):
             converted = cnpydge.to_parquet(csv_path, parquet_path, kind=table)
             if converted != rows:
@@ -172,12 +180,13 @@ def run_benchmark_suite(
     rows: int,
     warmup: int,
     runs: int,
+    work_root: Path | None = None,
 ) -> dict[str, Any]:
     """Executa a suíte de benchmarks efêmeros mantendo apenas 1 tabela por vez em disco."""
     results: list[dict[str, Any]] = []
     peak_temp_disk_mb = 0.0
 
-    with tempfile.TemporaryDirectory(prefix="cnpydge_bench_") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="cnpydge_bench_", dir=work_root) as tmp_dir:
         work_dir = Path(tmp_dir)
         for table in tables:
             entry = _benchmark_table(
@@ -196,7 +205,7 @@ def run_benchmark_suite(
             item.stat().st_size for item in work_dir.rglob("*") if item.is_file()
         )
 
-    peak_rss_mb = round(read_peak_rss_mb(), 2)
+    peak_rss_mb = read_peak_rss_mb()
     min_rows_per_second = min(float(item["rows_per_second"]) for item in results)
 
     return {
@@ -204,14 +213,16 @@ def run_benchmark_suite(
         "rows_per_table": rows,
         "warmup": warmup,
         "runs": runs,
-        "peak_rss_mb": peak_rss_mb,
+        "peak_rss_mb": None if peak_rss_mb is None else round(peak_rss_mb, 2),
         "peak_temp_disk_mb": round(peak_temp_disk_mb, 2),
         "residual_temp_bytes": residual_temp_bytes,
         "results": results,
         "sla_targets": {
             "throughput_gt_150k_rows_s": min_rows_per_second > SLA_MIN_ROWS_PER_SECOND,
-            "rss_le_1500_mb": peak_rss_mb <= SLA_MAX_RSS_MB,
-            "disk_le_3000_mb": peak_temp_disk_mb <= SLA_MAX_TEMP_DISK_MB,
+            "rss_le_1_5_gb": (
+                None if peak_rss_mb is None else peak_rss_mb <= SLA_MAX_RSS_MB
+            ),
+            "disk_le_3_gb": peak_temp_disk_mb <= SLA_MAX_TEMP_DISK_MB,
         },
     }
 
@@ -249,6 +260,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Emite resultado estruturado em JSON para stdout.",
     )
+    parser.add_argument(
+        "--work-dir",
+        type=Path,
+        default=None,
+        help="Diretório existente para os temporários (o /tmp costuma ficar em RAM).",
+    )
     return parser.parse_args(argv)
 
 
@@ -269,6 +286,11 @@ def _format_human_report(summary: dict[str, Any]) -> str:
             f"{item['rows_per_second']:>12.2f} {item['mb_per_second']:>9.2f} "
             f"{item['compression_ratio']:>10.2f}x {item['peak_temp_disk_mb']:>17.2f}"
         )
+    labels = {True: "ok", False: "FALHOU", None: "não medido"}
+    checks = " | ".join(
+        f"{name}={labels[passed]}" for name, passed in summary["sla_targets"].items()
+    )
+    lines.append(f"SLA: {checks}")
     return "\n".join(lines)
 
 
@@ -292,11 +314,16 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    if args.work_dir is not None and not args.work_dir.is_dir():
+        print(f"Erro: '--work-dir' não existe: {args.work_dir}", file=sys.stderr)
+        return 2
+
     summary = run_benchmark_suite(
         tables=tables,
         rows=args.rows,
         warmup=args.warmup,
         runs=args.runs,
+        work_root=args.work_dir,
     )
     if args.json:
         print(json.dumps(summary, ensure_ascii=False, indent=2))

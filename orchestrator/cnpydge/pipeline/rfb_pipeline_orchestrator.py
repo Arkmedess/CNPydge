@@ -15,6 +15,7 @@ from cnpydge.network.downloader import download_file as _canonical_download_file
 from cnpydge.network.rfb_source import RFB_WEBDAV_URL
 from cnpydge.pipeline.checkpoint_manifest_store import JsonCheckpointManifestStore
 from cnpydge.pipeline.disk_cleanup_policy import create_disk_cleanup_policy
+from cnpydge.pipeline.parquet_integrity import validate_completed_parquet
 from cnpydge.pipeline.partition_models import (
     DiskRetentionProfile,
     PartitionProcessingRecord,
@@ -548,6 +549,7 @@ class RfbPipelineOrchestrator:
                     parquet_path,
                 )
                 continue
+            validate_completed_parquet(parquet_path, table)
             self._consume_with_telemetry(
                 sink,
                 _SinkLoadItem(
@@ -563,23 +565,33 @@ class RfbPipelineOrchestrator:
         partition: RfbTablePartition,
         fallback_record: PartitionProcessingRecord,
     ) -> PartitionProcessingRecord:
-        """Restaura métricas e caminho Parquet de partição já concluída no checkpoint."""
+        """Restaura e valida arquivo Parquet de partição já marcada como concluída no checkpoint."""
+        default_parquet = (
+            self._output_dir / f"{Path(partition.remote_filename).stem.lower()}.parquet"
+        )
         completed_getter = getattr(self._checkpoint_store, "get_completed_record", None)
         if callable(completed_getter):
             completed_record = completed_getter(partition)
             if isinstance(completed_record, PartitionProcessingRecord):
-                if completed_record.parquet_output_path is not None:
-                    validate_confined_parquet_path(
-                        completed_record.parquet_output_path, self._output_dir
-                    )
+                target_parquet = validate_confined_parquet_path(
+                    completed_record.parquet_output_path or default_parquet,
+                    self._output_dir,
+                )
+                validate_completed_parquet(
+                    target_parquet, partition.table_canonical_name
+                )
+                completed_record.parquet_output_path = target_parquet
                 return completed_record
 
-        fallback_record.stage = RfbPartitionStage.CONVERSION_COMPLETED
         fallback_parquet = validate_confined_parquet_path(
-            self._output_dir
-            / f"{Path(partition.remote_filename).stem.lower()}.parquet",
+            default_parquet,
             self._output_dir,
         )
-        if fallback_parquet.is_file():
-            fallback_record.parquet_output_path = fallback_parquet
+        footer_rows = validate_completed_parquet(
+            fallback_parquet, partition.table_canonical_name
+        )
+        fallback_record.stage = RfbPartitionStage.CONVERSION_COMPLETED
+        fallback_record.parquet_output_path = fallback_parquet
+        if fallback_record.rows_converted == 0 and footer_rows > 0:
+            fallback_record.rows_converted = footer_rows
         return fallback_record

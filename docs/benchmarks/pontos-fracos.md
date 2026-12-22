@@ -66,10 +66,25 @@ Em escala maior (**11M linhas**, referência anterior da mesma família de dados
 
 ---
 
+### 1.4 Partições reais da Receita (base 2026-12) e escolha do limite de memória
+
+Máquina de 16 núcleos, partições `Empresas0` (31.022.734 linhas) e `Estabelecimentos0` (32.010.928 linhas). Com o limite anterior de `800MB` e 16 threads, a ordenação das duas **falhou por falta de memória** (sem deixar tabelas parciais). Ordenação de `Estabelecimentos0` isolada:
+
+| Limite / threads | Ordenação | Busca por CNPJ | Pico de RSS | Disco temporário |
+| :--- | ---: | ---: | ---: | ---: |
+| `800MB` / 4 ou 16 | falta de memória | — | — | — |
+| `800MB` / 2 | 111 s | 8,5 ms | — | 13,5 GB |
+| `5GB` / 16 (**padrão adotado**) | 49,4 s | 9,6 ms | 5,35 GB | 13,4 GB |
+| `5GB` / 8 | 50,7 s | — | 5,45 GB | — |
+
+O limite de `5GB` vale só para o DuckDB: o processo chega a cerca de 5,4 GB.
+
+---
+
 ## 2. O Que NÃO Foi Medido
 
-1. **Rede real contra o WebDAV da Receita Federal (`dadosabertos.rfb.gov.br`):** latência WAN, oscilação de banda, `throttling`/quedas de conexão HTTP Range e tempo real de download das ~10 partições de `Estabelecimentos` e `Empresas`.
-2. **Carga simultânea da base nacional completa (~60M+ estabelecimentos e todas as 10 tabelas reais):** o pico de spill em disco (`cnpj.duckdb.tmp`) e o tempo total de ordenação externa de 60M linhas sob `memory_limit=800MB` com dados reais (strings de endereços/razões sociais com entropia real, diferente da distribuição sintética).
+1. **Mês completo da Receita:** tempo total de download e espaço em disco dos 37 arquivos.
+2. **As 10 partições de `Estabelecimentos` e de `Empresas` juntas:** se a ordenação de cada tabela inteira cabe no limite de `5GB` e quanto disco temporário exige.
 3. **Cache frio do sistema operacional (`drop_caches`):** as medições rodaram sem limpar o *page cache* do kernel Linux (operação que exige privilégio `root`), portanto leituras logo após a geração dos Parquets se beneficiam de páginas quentes em RAM.
 4. **Consultas com `JOIN` entre tabelas (`estabelecimentos JOIN empresas JOIN socios JOIN simples`) e concorrência:** não foram medidas junções multi-tabela nem leituras concorrentes de múltiplos clientes analíticos sobre o mesmo `.duckdb`.
 5. **Outros sistemas de arquivos e plataformas:** não foram medidos discos magnéticos (HDD), volumes em rede (NFS/SMB), containers com I/O limitado ou Windows/macOS.

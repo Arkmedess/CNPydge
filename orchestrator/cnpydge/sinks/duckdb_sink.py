@@ -26,7 +26,7 @@ class Mode(StrEnum):
 
 
 DuckDbSinkMode = Mode
-DEFAULT_MEMORY_LIMIT = "800MB"
+DEFAULT_MEMORY_LIMIT = "5GB"
 _ORDER_CANDIDATE_COLUMNS: tuple[str, ...] = ("cnpj_basico", "codigo")
 
 

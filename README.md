@@ -183,14 +183,14 @@ import cnpydge
 
 # 1. Execução da esteira completa com esteira unitária (Rolling Eviction) e materialização opcional em DuckDB
 #    - EXTERNAL_VIEWS: views sobre os Parquets sem copiar dados
-#    - PHYSICAL_TABLES: tabelas físicas ordenadas por cnpj_basico/codigo na finalização (memory_limit padrão de 800MB)
+#    - PHYSICAL_TABLES: tabelas físicas ordenadas por cnpj_basico/codigo na finalização (memory_limit padrão de 5GB)
 registros = cnpydge.run_pipeline(
     output_dir="./dados_parquet",
     tables=["empresas", "estabelecimentos"],
     profile=cnpydge.DiskRetentionProfile.BALANCED_ROLLING_EVICTION,
     sink=cnpydge.DuckDbSink(
         mode=cnpydge.DuckDbSinkMode.PHYSICAL_TABLES,
-        memory_limit="800MB",
+        memory_limit="5GB",
     ),
 )
 

@@ -23,6 +23,21 @@ class RfbPartitionStage(StrEnum):
     PROCESSING_FAILED = "processing_failed"
 
 
+def validate_safe_remote_filename(filename: str) -> str:
+    """Garante que o nome remoto de partição seja um nome simples, sem separadores ou controle."""
+    if (
+        not filename
+        or filename in {".", ".."}
+        or ".." in filename
+        or "/" in filename
+        or "\\" in filename
+        or ":" in filename
+        or any(ord(ch) < 32 or 0x7F <= ord(ch) <= 0x9F for ch in filename)
+    ):
+        raise ValueError(f"Nome de arquivo remoto inseguro recusado: {filename!r}.")
+    return filename
+
+
 @dataclass(frozen=True, slots=True)
 class RfbTablePartition:
     """Metadados imutáveis de uma partição de tabela remota da Receita Federal."""
@@ -32,6 +47,10 @@ class RfbTablePartition:
     download_url: str
     size_bytes: int = 0
     last_modified: str = ""
+
+    def __post_init__(self) -> None:
+        """Recusa nomes remotos com path traversal, separadores ou caracteres de controle."""
+        validate_safe_remote_filename(self.remote_filename)
 
     @property
     def snapshot(self) -> str:

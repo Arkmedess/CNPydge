@@ -7,6 +7,9 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+### Adicionado
+- **Benchmarks do motor:** suíte Criterion (`engine/benches/parser_bench.rs`) e runner `benchmarks/run_low_storage_bench.py`, que mede vazão, compressão, pico de memória e de disco com dados sintéticos, mantendo uma tabela por vez em disco (`--work-dir` escolhe onde).
+
 ## [0.3.0] - 2026-12-12
 
 ### Adicionado

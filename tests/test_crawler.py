@@ -1,7 +1,13 @@
 """Testes unitários rigorosos para o crawler WebDAV e metadados de arquivos."""
 
 import httpx
-from cnpydge.network import RemoteFileMetadata, RetryPolicy, WebDavCrawler
+import pytest
+from cnpydge.network import (
+    NetworkPayloadError,
+    RemoteFileMetadata,
+    RetryPolicy,
+    WebDavCrawler,
+)
 
 SAMPLE_ROOT_PROPFIND: str = """<?xml version="1.0" encoding="utf-8"?>
 <d:multistatus xmlns:d="DAV:">
@@ -407,3 +413,86 @@ def test_crawler_does_not_retry_on_401_unauthorized() -> None:
     assert crawler.list_available_periods() == []
     assert attempts == 1
     assert recorded_delays == []
+
+
+@pytest.mark.parametrize(
+    "hostile_xml",
+    [
+        (
+            '<?xml version="1.0"?>'
+            '<!DOCTYPE lolz [<!ENTITY lol "lol"><!ENTITY lol2 "&lol;&lol;&lol;&lol;">]>'
+            '<d:multistatus xmlns:d="DAV:"><d:response><d:href>&lol2;</d:href></d:response></d:multistatus>'
+        ),
+        (
+            '<?xml version="1.0"?>'
+            '<!DOCTYPE multistatus SYSTEM "http://127.0.0.1/evil.dtd">'
+            '<d:multistatus xmlns:d="DAV:"/>'
+        ),
+    ],
+)
+def test_crawler_rejects_hostile_xml_with_entities_or_dtd(hostile_xml: str) -> None:
+    """Recusa XML WebDAV com DTD ou entidades expansivas (Billion Laughs / XXE)."""
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(207, text=hostile_xml)
+        )
+    )
+    crawler = WebDavCrawler(base_url="https://example.com/webdav", client=client)
+
+    with pytest.raises(NetworkPayloadError, match="DTD|entidade"):
+        crawler.list_available_periods()
+
+    with pytest.raises(NetworkPayloadError, match="DTD|entidade"):
+        crawler.list_files_by_period("2026-03")
+
+
+@pytest.mark.parametrize(
+    "malicious_href",
+    [
+        "/public.php/webdav/2026-03/..",
+        "/public.php/webdav/2026-03/.",
+        "/public.php/webdav/2026-03/../Empresas0.zip",
+        "/public.php/webdav/2026-03/..%2fEmpresas0.zip",
+        "/public.php/webdav/2026-03/sub%2FEmpresas0.zip",
+        "/public.php/webdav/2026-03/sub\\Empresas0.zip",
+        "/public.php/webdav/2026-03/sub%5cEmpresas0.zip",
+        "/public.php/webdav/2026-03/Empresas..0.zip",
+        "/public.php/webdav/2026-03/Empresas0%00.zip",
+        "/public.php/webdav/2026-03/Empresas0%0a.zip",
+        "/public.php/webdav/2026-03/Empresas0%1b[31m.zip",
+        "/public.php/webdav/2026-03/Empresas0\t.zip",
+        "/public.php/webdav/2026-03/C:Empresas0.zip",
+    ],
+)
+def test_crawler_rejects_unsafe_webdav_href_names(malicious_href: str) -> None:
+    """Recusa href do servidor contendo '..', separadores ou caracteres de controle."""
+    xml_body = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<d:multistatus xmlns:d="DAV:">'
+        "  <d:response>"
+        f"    <d:href>{malicious_href}</d:href>"
+        "    <d:propstat><d:prop><d:getcontentlength>100</d:getcontentlength><d:resourcetype/></d:prop></d:propstat>"
+        "  </d:response>"
+        "</d:multistatus>"
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda _req: httpx.Response(207, text=xml_body))
+    )
+    crawler = WebDavCrawler(base_url="https://example.com/webdav", client=client)
+
+    with pytest.raises(NetworkPayloadError):
+        crawler.list_files_by_period("2026-03")
+
+
+def test_crawler_rejects_oversized_webdav_xml(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Recusa respostas XML WebDAV acima do teto defensivo antes do parse."""
+    monkeypatch.setattr("cnpydge.network.crawler._MAX_WEBDAV_XML_BYTES", 64)
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(207, text=SAMPLE_PERIOD_PROPFIND)
+        )
+    )
+    crawler = WebDavCrawler(base_url="https://example.com/webdav", client=client)
+
+    with pytest.raises(NetworkPayloadError, match="limite"):
+        crawler.list_files_by_period("2026-03")

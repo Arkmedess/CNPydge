@@ -95,7 +95,7 @@ def write_catalog_manifest(
 
 ### H. Conectores de Destino (`cnpydge.sinks`)
 - `DataSink`: classe base abstrata (`initialize`, `consume_partition`, `finalize`, `rollback`) consumida por injeção em `RfbPipelineOrchestrator`.
-- `DuckDbSink`: conector analítico suportando `Mode.EXTERNAL_VIEWS` (views sobre partições Parquet) e `Mode.PHYSICAL_TABLES` (tabelas físicas com índices em `cnpj_basico` ou `codigo`), carregando `duckdb` sob demanda via extra `cnpydge[duckdb]`.
+- `DuckDbSink`: conector analítico suportando `Mode.EXTERNAL_VIEWS` (views sobre partições Parquet) e `Mode.PHYSICAL_TABLES` (cópia em tabelas físicas, sem índices secundários), carregando `duckdb` sob demanda via extra `cnpydge[duckdb]`.
 
 ## 3. Invariantes Operacionais
 1. **Atomicidade de Downloads:** O arquivo só é promovido de `.part` para a extensão definitiva após validação do `Content-Length`.

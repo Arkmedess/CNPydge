@@ -225,14 +225,16 @@ def _validate_byte_length(
                 recoverable=True,
             )
         if downloaded_bytes > expected_total_bytes:
-            part_path.unlink(missing_ok=True)
+            if not part_path.is_symlink():
+                part_path.unlink(missing_ok=True)
             raise NetworkPayloadError(
                 f"Payload excedeu o tamanho esperado: {downloaded_bytes} > {expected_total_bytes} bytes.",
                 recoverable=True,
             )
 
     if downloaded_bytes == 0 and expected_total_bytes != 0:
-        part_path.unlink(missing_ok=True)
+        if not part_path.is_symlink():
+            part_path.unlink(missing_ok=True)
         raise NetworkPayloadError(
             "Payload vazio (0 bytes) recebido do servidor remoto.",
             recoverable=True,
@@ -254,7 +256,8 @@ def _validate_zip_content_signature(
         stripped_lower.startswith(prefix) for prefix in HTML_XML_ERROR_PREFIXES
     )
     if is_html_or_xml:
-        part_path.unlink(missing_ok=True)
+        if not part_path.is_symlink():
+            part_path.unlink(missing_ok=True)
         raise NetworkPayloadError(
             "Anomalia de payload da RFB: página HTML/XML de erro recebida no lugar de arquivo ZIP.",
             recoverable=True,
@@ -265,7 +268,8 @@ def _validate_zip_content_signature(
         or "application/x-zip-compressed" in normalized_ct
     )
     if should_check_magic and not header.startswith(ZIP_MAGIC_PREFIXES):
-        part_path.unlink(missing_ok=True)
+        if not part_path.is_symlink():
+            part_path.unlink(missing_ok=True)
         raise NetworkPayloadError(
             "Assinatura binária ZIP (magic bytes PK) inválida.",
             recoverable=True,

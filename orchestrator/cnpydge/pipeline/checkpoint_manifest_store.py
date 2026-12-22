@@ -26,8 +26,17 @@ class JsonCheckpointManifestStore:
         self._path: Path = Path(manifest_path)
         self._state: dict[str, dict[str, Any]] = self._load()
 
+    def _reject_symlinks(self) -> None:
+        """Recusa leitura ou gravação quando o manifesto JSON ou seu .tmp é link simbólico."""
+        for candidate in (self._path, self._path.with_suffix(".tmp")):
+            if candidate.is_symlink():
+                raise ValueError(
+                    f"Manifesto de checkpoint recusado por ser link simbólico: '{candidate}'."
+                )
+
     def _load(self) -> dict[str, dict[str, Any]]:
         """Carrega os dados persistidos do manifesto ou retorna dicionário vazio."""
+        self._reject_symlinks()
         if self._path.is_file():
             try:
                 data = json.loads(self._path.read_text(encoding="utf-8"))
@@ -45,6 +54,7 @@ class JsonCheckpointManifestStore:
 
     def _persist(self) -> None:
         """Grava o estado atual de forma atômica utilizando um arquivo temporário."""
+        self._reject_symlinks()
         self._path.parent.mkdir(parents=True, exist_ok=True)
         LOGGER.debug(
             "Persistindo manifesto de checkpoint com %d partições em '%s'.",
@@ -55,6 +65,7 @@ class JsonCheckpointManifestStore:
         tmp_file.write_text(
             json.dumps(self._state, indent=2, ensure_ascii=False), encoding="utf-8"
         )
+        self._reject_symlinks()
         tmp_file.replace(self._path)
 
     def get_partition_stage(self, partition_filename: str) -> RfbPartitionStage:

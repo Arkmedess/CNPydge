@@ -181,11 +181,23 @@ class RfbPipelineOrchestrator:
         for folder in (self._work_dir, *self._work_dir.glob("?" * 12)):
             if folder == current or not folder.is_dir():
                 continue
-            (folder / f"{name}.part").unlink(missing_ok=True)
+            stale_part = folder / f"{name}.part"
+            if stale_part.is_symlink():
+                raise ValueError(
+                    f"Arquivo temporário recusado por ser link simbólico: '{stale_part}'."
+                )
+            stale_part.unlink(missing_ok=True)
             if folder != self._work_dir and not any(folder.iterdir()):
                 folder.rmdir()
         current.mkdir(parents=True, exist_ok=True)
-        return current / name
+        target_zip = current / name
+        target_part = current / f"{name}.part"
+        for candidate in (target_zip, target_part):
+            if candidate.is_symlink():
+                raise ValueError(
+                    f"Destino de download recusado por ser link simbólico: '{candidate}'."
+                )
+        return target_zip
 
     def process_partition(
         self, partition: RfbTablePartition
@@ -272,6 +284,10 @@ class RfbPipelineOrchestrator:
             # 3. Conversão Parquet e descarte do CSV
             parquet_name = f"{Path(partition.remote_filename).stem.lower()}.parquet"
             target_parquet = self._output_dir / parquet_name
+            if target_parquet.is_symlink():
+                raise ValueError(
+                    f"Destino Parquet recusado por ser link simbólico: '{target_parquet}'."
+                )
             LOGGER.info(
                 "[%s] [3/3 CONVERTENDO] -> '%s'",
                 partition.remote_filename,
@@ -322,8 +338,9 @@ class RfbPipelineOrchestrator:
             self._checkpoint_store.record_partition_progress(record)
 
             # Limpeza defensiva de artefatos temporários em caso de exceção
-            downloaded_zip.unlink(missing_ok=True)
-            if extracted_csv is not None:
+            if not downloaded_zip.is_symlink():
+                downloaded_zip.unlink(missing_ok=True)
+            if extracted_csv is not None and not extracted_csv.is_symlink():
                 extracted_csv.unlink(missing_ok=True)
             raise
 

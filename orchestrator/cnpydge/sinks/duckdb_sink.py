@@ -88,9 +88,24 @@ def _format_parquet_list(paths: Sequence[Path]) -> str:
 def _resolve_database_path(destination: str | Path, default_filename: str) -> Path:
     """Resolve o caminho do arquivo .duckdb a partir de um diretório ou arquivo explícito."""
     dest_path = Path(destination)
+    if dest_path.is_symlink():
+        return dest_path if dest_path.suffix != "" else dest_path / default_filename
     if dest_path.is_dir() or dest_path.suffix == "":
         return dest_path / default_filename
     return dest_path
+
+
+def _reject_duckdb_symlinks(db_path: Path) -> None:
+    """Recusa abertura quando o banco, seu WAL ou seu diretório .tmp são links simbólicos."""
+    for candidate in (
+        db_path,
+        Path(f"{db_path}.wal"),
+        db_path.parent / f"{db_path.name}.tmp",
+    ):
+        if candidate.is_symlink():
+            raise ValueError(
+                f"Destino do DuckDbSink recusado por ser link simbólico: '{candidate}'."
+            )
 
 
 class DuckDbSink(DataSink):
@@ -112,6 +127,7 @@ class DuckDbSink(DataSink):
         self._lock: threading.RLock = threading.RLock()
         self._db_path: Path | None = None
         self._spill_dir: Path | None = None
+        self._owns_spill_dir: bool = False
         self._conn: Any | None = None
         self._table_partitions: dict[str, list[Path]] = {}
         self._table_columns: dict[str, tuple[str, ...]] = {}
@@ -143,9 +159,19 @@ class DuckDbSink(DataSink):
                 self._mode = Mode(kwargs["mode"])
 
             db_path = _resolve_database_path(destination, self._database_filename)
+            _reject_duckdb_symlinks(db_path)
             db_path.parent.mkdir(parents=True, exist_ok=True)
             created_db_path = None if db_path.exists() else db_path
-            spill_dir = db_path.resolve().parent / f"{db_path.name}.tmp"
+            spill_dir = db_path.parent.resolve() / f"{db_path.name}.tmp"
+            if spill_dir.is_symlink():
+                raise ValueError(
+                    f"Destino do DuckDbSink recusado por ser link simbólico: '{spill_dir}'."
+                )
+            if spill_dir.exists() and not spill_dir.is_dir():
+                raise ValueError(
+                    f"Caminho temporário de spill '{spill_dir}' já existe e não é um diretório."
+                )
+            owns_spill_dir = not spill_dir.exists()
             conn: Any | None = None
             try:
                 conn = self._duckdb.connect(str(db_path))
@@ -158,13 +184,16 @@ class DuckDbSink(DataSink):
                     )
                 conn.execute("BEGIN TRANSACTION")
             except (self._duckdb.Error, RuntimeError, OSError) as exc:
-                self._cleanup_failed_init(conn, spill_dir, created_db_path)
+                self._cleanup_failed_init(
+                    conn, spill_dir, created_db_path, owns_spill_dir=owns_spill_dir
+                )
                 raise RuntimeError(
                     f"Não foi possível adquirir lock ou abrir o banco DuckDB em '{db_path}': {exc}"
                 ) from exc
 
             self._db_path = db_path
             self._spill_dir = spill_dir
+            self._owns_spill_dir = owns_spill_dir
             self._conn = conn
             self._table_partitions.clear()
             self._table_columns.clear()
@@ -391,6 +420,8 @@ class DuckDbSink(DataSink):
         conn: Any | None,
         spill_dir: Path,
         created_db_path: Path | None,
+        *,
+        owns_spill_dir: bool = True,
     ) -> None:
         """Fecha recursos parciais e remove arquivos criados por um initialize() que falhou."""
         if conn is not None:
@@ -398,10 +429,13 @@ class DuckDbSink(DataSink):
                 conn.close()
             except (self._duckdb.Error, RuntimeError, OSError):
                 pass
-        shutil.rmtree(spill_dir, ignore_errors=True)
-        if created_db_path is not None:
+        if owns_spill_dir and not spill_dir.is_symlink():
+            shutil.rmtree(spill_dir, ignore_errors=True)
+        if created_db_path is not None and not created_db_path.is_symlink():
             created_db_path.unlink(missing_ok=True)
-            Path(f"{created_db_path}.wal").unlink(missing_ok=True)
+            wal_path = Path(f"{created_db_path}.wal")
+            if not wal_path.is_symlink():
+                wal_path.unlink(missing_ok=True)
 
     def _rollback_quietly(self, conn: Any) -> None:
         """Tenta desfazer a transação ativa sem mascarar a exceção primária."""
@@ -411,10 +445,12 @@ class DuckDbSink(DataSink):
             pass
 
     def _close_connection(self, conn: Any) -> None:
-        """Limpa estruturas da transação, encerra a conexão e remove o diretório de spill."""
+        """Limpa estruturas da transação, encerra a conexão e remove o diretório de spill próprio."""
         spill_dir = self._spill_dir
+        owns_spill_dir = self._owns_spill_dir
         self._conn = None
         self._spill_dir = None
+        self._owns_spill_dir = False
         self._table_partitions.clear()
         self._table_columns.clear()
         self._table_rows.clear()
@@ -423,5 +459,5 @@ class DuckDbSink(DataSink):
         try:
             conn.close()
         finally:
-            if spill_dir is not None:
+            if spill_dir is not None and owns_spill_dir and not spill_dir.is_symlink():
                 shutil.rmtree(spill_dir, ignore_errors=True)

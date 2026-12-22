@@ -23,6 +23,15 @@ LOGGER = get_logger("cnpydge.network.downloader")
 DEFAULT_CHUNK_SIZE_BYTES: Final[int] = 1024 * 1024  # 1 MB
 
 
+def _reject_symlink_targets(*paths: Path) -> None:
+    """Recusa operação de escrita caso qualquer destino seja um link simbólico."""
+    for candidate in paths:
+        if candidate.is_symlink():
+            raise ValueError(
+                f"Destino de download recusado por ser link simbólico: '{candidate}'."
+            )
+
+
 def _is_already_completed(
     client: httpx.Client,
     url: str,
@@ -117,11 +126,13 @@ def _stream_single_download_attempt(
     verify_zip_signature: bool,
 ) -> int:
     """Executa uma tentativa individual de download em streaming e valida o payload gravado."""
+    _reject_symlink_targets(dest_path, part_path)
     headers, downloaded_bytes, file_mode = _build_range_headers(part_path, resume)
 
     with http_client.stream("GET", url, auth=auth_kwarg, headers=headers) as response:
         if response.status_code == 416:
-            part_path.unlink(missing_ok=True)
+            if not part_path.is_symlink():
+                part_path.unlink(missing_ok=True)
             raise NetworkPayloadError(
                 "Servidor rejeitou intervalo HTTP Range (416). Reiniciando download do início.",
                 recoverable=True,
@@ -203,8 +214,9 @@ def download_file(
         OSError: Se houver falha de criação de diretórios ou gravação no disco.
     """
     dest_path: Path = Path(destination)
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
     part_path: Path = dest_path.parent / f"{dest_path.name}.part"
+    _reject_symlink_targets(dest_path, part_path)
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
 
     managed_client: bool = client is None
     http_client: httpx.Client = client or httpx.Client(timeout=120.0)
@@ -237,6 +249,7 @@ def download_file(
         elapsed: float = max(time.perf_counter() - start_time, 1e-9)
         tput_mb: float = (downloaded_bytes / (1024 * 1024)) / elapsed
 
+        _reject_symlink_targets(dest_path, part_path)
         part_path.replace(dest_path)
 
         LOGGER.info(

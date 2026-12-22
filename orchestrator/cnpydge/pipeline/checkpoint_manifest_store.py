@@ -68,6 +68,8 @@ class JsonCheckpointManifestStore:
         """Grava os dados de auditoria da partição e sincroniza o manifesto no disco."""
         self._state[record.partition.remote_filename] = {
             "table": record.partition.table_canonical_name,
+            "source": record.partition.fingerprint,
+            "snapshot": record.partition.snapshot,
             "stage": str(record.stage),
             "parquet_path": str(record.parquet_output_path)
             if record.parquet_output_path
@@ -84,10 +86,27 @@ class JsonCheckpointManifestStore:
             == RfbPartitionStage.CONVERSION_COMPLETED
         )
 
-    def list_completed_outputs(self) -> list[tuple[str, str, Path, int]]:
-        """Lista (arquivo remoto, tabela, Parquet, linhas) das partições já concluídas."""
+    def is_current(self, partition: RfbTablePartition) -> bool:
+        """Verifica se o conteúdo remoto atual desta partição já foi convertido.
+
+        Registros sem origem (versões anteriores) são tratados como desatualizados.
+        """
+        name = partition.remote_filename
+        return (
+            self.is_partition_completed(name)
+            and self._state[name].get("source") == partition.fingerprint
+        )
+
+    def list_completed_outputs(self) -> list[tuple[str, str, Path, int, str]]:
+        """Lista (arquivo, tabela, Parquet, linhas, pasta de origem) já concluídos."""
         return [
-            (name, entry["table"], Path(entry["parquet_path"]), entry["rows_converted"])
+            (
+                name,
+                entry["table"],
+                Path(entry["parquet_path"]),
+                entry["rows_converted"],
+                entry.get("snapshot", ""),
+            )
             for name, entry in self._state.items()
             if entry.get("parquet_path") and self.is_partition_completed(name)
         ]

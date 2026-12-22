@@ -53,8 +53,12 @@ class PipelineCheckpointStore(Protocol):
         """Recupera os metadados consolidados de uma partição já convertida, se disponível."""
         ...
 
-    def list_completed_outputs(self) -> list[tuple[str, str, Path, int]]:
-        """Lista (arquivo remoto, tabela, Parquet, linhas) das partições já concluídas."""
+    def is_current(self, partition: RfbTablePartition) -> bool:
+        """Verifica se o conteúdo remoto atual desta partição já foi convertido."""
+        ...
+
+    def list_completed_outputs(self) -> list[tuple[str, str, Path, int, str]]:
+        """Lista (arquivo, tabela, Parquet, linhas, pasta de origem) já concluídos."""
         ...
 
 

@@ -25,14 +25,14 @@ def test_orchestrator_process_single_partition_rolling_eviction(tmp_path: Path) 
     output_dir = tmp_path / "parquet_output"
     manifest_path = tmp_path / "checkpoint.json"
 
-    # Prepara um arquivo ZIP simulando o download da RFB
-    work_dir.mkdir(parents=True)
-    zip_path = work_dir / "Empresas0.zip"
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("Empresas0.csv", '"12345678";"EMPRESA ALFA LTDA";"2062"\n')
+    # Downloader falso: grava o ZIP no destino escolhido pela esteira
+    downloaded: list[Path] = []
 
-    # Mock do downloader que apenas garante o arquivo local
-    mock_downloader = MagicMock(return_value=zip_path)
+    def mock_downloader(url: str, dest: Path) -> Path:
+        with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("Empresas0.csv", '"12345678";"EMPRESA ALFA LTDA";"2062"\n')
+        downloaded.append(dest)
+        return dest
 
     # Mock do conversor nativo que simula a escrita do Parquet
     def mock_to_parquet(src: str | Path, dst: str | Path, kind: str) -> int:
@@ -65,7 +65,7 @@ def test_orchestrator_process_single_partition_rolling_eviction(tmp_path: Path) 
     assert record.parquet_output_path.is_file()
 
     # Na esteira unitária (rolling eviction), nem o ZIP nem o CSV devem sobrar no diretório de trabalho
-    assert not zip_path.exists()
+    assert not downloaded[0].exists()
     assert not (work_dir / "Empresas0.csv").exists()
 
 
@@ -111,11 +111,13 @@ def test_orchestrator_skips_already_completed_partition(tmp_path: Path) -> None:
 def test_orchestrator_handles_exception_and_cleans_up(tmp_path: Path) -> None:
     """Verifica se uma falha de conversão registra PROCESSING_FAILED e limpa resíduos."""
     work_dir = tmp_path / "work"
-    work_dir.mkdir(parents=True)
-    zip_path = work_dir / "Socios0.zip"
-    zip_path.write_text("corrupted zip")
+    downloaded: list[Path] = []
 
-    mock_downloader = MagicMock(return_value=zip_path)
+    def mock_downloader(url: str, dest: Path) -> Path:
+        dest.write_text("corrupted zip")
+        downloaded.append(dest)
+        return dest
+
     mock_extractor = MagicMock()
     mock_extractor.extract_csv_from_zip.side_effect = RuntimeError(
         "Falha de descompressão"
@@ -143,7 +145,7 @@ def test_orchestrator_handles_exception_and_cleans_up(tmp_path: Path) -> None:
     assert (
         store.get_partition_stage("Socios0.zip") == RfbPartitionStage.PROCESSING_FAILED
     )
-    assert not zip_path.exists()
+    assert not downloaded[0].exists()
 
 
 def test_orchestrator_run_pipeline_with_filter_and_limit(tmp_path: Path) -> None:

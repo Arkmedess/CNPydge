@@ -1,5 +1,6 @@
 """Orquestrador da esteira unitária de ingestão e processamento da RFB."""
 
+import hashlib
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -159,6 +160,24 @@ class RfbPipelineOrchestrator:
             **extra_fields,
         }
 
+    def _prepare_download_path(self, partition: RfbTablePartition) -> Path:
+        """Isola o download por versão remota para nunca retomar ou reusar outro mês.
+
+        Downloads incompletos de outras versões são descartados; ZIPs completos ficam,
+        porque o perfil de arquivamento os preserva de propósito.
+        """
+        name = partition.remote_filename
+        key = hashlib.sha256(partition.fingerprint.encode()).hexdigest()[:12]
+        current = self._work_dir / key
+        for folder in (self._work_dir, *self._work_dir.glob("?" * 12)):
+            if folder == current or not folder.is_dir():
+                continue
+            (folder / f"{name}.part").unlink(missing_ok=True)
+            if folder != self._work_dir and not any(folder.iterdir()):
+                folder.rmdir()
+        current.mkdir(parents=True, exist_ok=True)
+        return current / name
+
     def process_partition(
         self, partition: RfbTablePartition
     ) -> PartitionProcessingRecord:
@@ -168,7 +187,7 @@ class RfbPipelineOrchestrator:
             stage=RfbPartitionStage.PENDING_DOWNLOAD,
         )
 
-        if self._checkpoint_store.is_partition_completed(partition.remote_filename):
+        if self._checkpoint_store.is_current(partition):
             if self._active_telemetry is not None:
                 self._active_telemetry.partitions_skipped += 1
             LOGGER.info(
@@ -182,7 +201,7 @@ class RfbPipelineOrchestrator:
             )
             return self._resolve_skipped_record(partition, record)
 
-        downloaded_zip: Path = self._work_dir / partition.remote_filename
+        downloaded_zip: Path = self._prepare_download_path(partition)
         extracted_csv: Path | None = None
 
         try:
@@ -467,6 +486,7 @@ class RfbPipelineOrchestrator:
         """
         processed = {record.partition.remote_filename for record in records}
         touched = {record.partition.table_canonical_name for record in records}
+        snapshots = {record.partition.snapshot for record in records}
         list_outputs = getattr(self._checkpoint_store, "list_completed_outputs", None)
         if not callable(list_outputs):
             return
@@ -478,8 +498,10 @@ class RfbPipelineOrchestrator:
             table,
             parquet,
             rows,
+            snapshot,
         ) in raw_outputs:
-            if name in processed or table not in touched:
+            # Partições de outro mês ficam de fora: a tabela nunca mistura bases.
+            if name in processed or table not in touched or snapshot not in snapshots:
                 continue
             parquet_path = self._output_dir / parquet.name
             if not parquet_path.is_file():

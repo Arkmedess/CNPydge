@@ -31,6 +31,17 @@ class RfbTablePartition:
     table_canonical_name: str
     download_url: str
     size_bytes: int = 0
+    last_modified: str = ""
+
+    @property
+    def snapshot(self) -> str:
+        """Pasta remota de origem; na RFB, identifica o mês publicado."""
+        return self.download_url.rsplit("/", 1)[0]
+
+    @property
+    def fingerprint(self) -> str:
+        """Identifica o conteúdo remoto, já que os nomes se repetem a cada mês."""
+        return f"{self.download_url}|{self.size_bytes}|{self.last_modified}"
 
 
 @dataclass(slots=True)

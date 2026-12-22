@@ -31,6 +31,25 @@ _SENSITIVE_KV_REGEX: Final[re.Pattern[str]] = re.compile(
 _CPF_REGEX: Final[re.Pattern[str]] = re.compile(
     r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b",
 )
+_RESERVED_LOG_RECORD_KEYS: Final[frozenset[str]] = frozenset(
+    logging.LogRecord("", 0, "", 0, "", (), None).__dict__.keys()
+    | {"message", "asctime"}
+)
+_SENSITIVE_FIELD_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "access_key",
+        "api_key",
+        "apikey",
+        "authorization",
+        "cpf",
+        "credential",
+        "credentials",
+        "passwd",
+        "password",
+        "secret",
+        "token",
+    }
+)
 
 
 class SensitiveDataFilter(logging.Filter):
@@ -52,6 +71,21 @@ class SensitiveDataFilter(logging.Filter):
         text = _CPF_REGEX.sub(r"***.***.***-**", text)
         return text
 
+    @classmethod
+    def sanitize_value(cls, value: Any, key: str | None = None) -> Any:
+        """Higieniza recursivamente valores estruturados (strings, dicts, listas e caminhos)."""
+        if key is not None and key.strip().lower() in _SENSITIVE_FIELD_NAMES:
+            return "***"
+        if isinstance(value, str):
+            return cls.sanitize(value)
+        if isinstance(value, Path):
+            return cls.sanitize(str(value))
+        if isinstance(value, dict):
+            return {str(k): cls.sanitize_value(v, key=str(k)) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [cls.sanitize_value(item) for item in value]
+        return value
+
     def filter(self, record: logging.LogRecord) -> bool:
         """Intercepta o registro antes do despache aos handlers para sanitização.
 
@@ -71,6 +105,14 @@ class SensitiveDataFilter(logging.Filter):
                     record.msg = self.sanitize(record.msg)
         elif isinstance(record.msg, str):
             record.msg = self.sanitize(record.msg)
+
+        for attr_key in list(record.__dict__.keys()):
+            if attr_key in _RESERVED_LOG_RECORD_KEYS or attr_key.startswith("_"):
+                continue
+            record.__dict__[attr_key] = self.sanitize_value(
+                record.__dict__[attr_key],
+                key=attr_key,
+            )
 
         return True
 
@@ -120,6 +162,18 @@ class JsonLogFormatter(logging.Formatter):
 
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
+
+        for attr_key, attr_val in record.__dict__.items():
+            if (
+                attr_key in _RESERVED_LOG_RECORD_KEYS
+                or attr_key.startswith("_")
+                or attr_key in payload
+            ):
+                continue
+            payload[attr_key] = SensitiveDataFilter.sanitize_value(
+                attr_val,
+                key=attr_key,
+            )
 
         return json.dumps(payload, ensure_ascii=False)
 

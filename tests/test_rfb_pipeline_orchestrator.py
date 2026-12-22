@@ -363,3 +363,114 @@ def test_orchestrator_depends_only_on_abstract_datasink_contract(
         ("consume", ("empresas", "empresas0.parquet", 7)),
         ("finalize", 7),
     ]
+
+
+def test_pipeline_structured_json_logs_cover_all_stages_and_summary_without_secrets(
+    tmp_path: Path,
+    sample_empresa_csv_content: str,
+) -> None:
+    """Garante logs JSON estruturados por etapa (duração, bytes, linhas, linhas/s), resumo e zero segredos."""
+    import io
+    import json
+    import logging
+
+    from cnpydge.logging import setup_logging
+    from cnpydge.sinks import DuckDbSink
+
+    remote_dir = tmp_path / "remote"
+    remote_dir.mkdir(parents=True)
+    emp_zip = remote_dir / "Empresas0.zip"
+    with zipfile.ZipFile(emp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("Empresas0.csv", sample_empresa_csv_content)
+
+    def downloader(_url: str, dest: Path) -> Path:
+        dest.write_bytes(emp_zip.read_bytes())
+        return dest
+
+    mock_crawler = MagicMock()
+    mock_crawler.catalog.return_value = [
+        RemoteFileMetadata(
+            name="Empresas0.zip",
+            url="https://operador:senha_super_secreta@mock-rfb.local/Empresas0.zip",
+            size_bytes=emp_zip.stat().st_size,
+        )
+    ]
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    setup_logging(level=logging.INFO, handler=handler, json_format=True)
+    try:
+        orchestrator = RfbPipelineOrchestrator(
+            output_directory=tmp_path / "out",
+            working_directory=tmp_path / "work",
+            downloader_fn=downloader,
+            crawler=mock_crawler,
+            sink=DuckDbSink(mode=DuckDbSink.Mode.PHYSICAL_TABLES),
+        )
+        orchestrator.run_pipeline(
+            base_url="https://operador:senha_super_secreta@mock-rfb.local/CNPJ/"
+        )
+    finally:
+        setup_logging()
+
+    raw_logs = stream.getvalue().strip()
+    assert "senha_super_secreta" not in raw_logs
+
+    entries = [json.loads(line) for line in raw_logs.splitlines() if line.strip()]
+    expected_stages = {
+        "download",
+        "extraction",
+        "conversion",
+        "sink_load",
+        "finalization",
+    }
+
+    stage_events = [
+        entry
+        for entry in entries
+        if entry.get("event") == "stage_completed"
+        and entry.get("stage") in expected_stages
+    ]
+    observed_stages = {str(entry["stage"]) for entry in stage_events}
+    assert observed_stages == expected_stages
+
+    for entry in stage_events:
+        assert entry["duration_seconds"] > 0
+        assert entry["bytes"] > 0
+        assert isinstance(entry["rows"], int) and entry["rows"] >= 0
+        assert isinstance(entry["rows_per_second"], (int, float))
+        assert entry["rows_per_second"] >= 0
+        if entry["stage"] in {"conversion", "sink_load", "finalization"}:
+            assert entry["rows"] == 2
+            assert entry["rows_per_second"] > 0
+
+    sink_entries = [
+        entry
+        for entry in entries
+        if entry.get("logger") == "cnpydge.sinks.duckdb"
+        and entry.get("event") in {"sink_partition_loaded", "sink_finalized"}
+    ]
+    assert {entry["event"] for entry in sink_entries} == {
+        "sink_partition_loaded",
+        "sink_finalized",
+    }
+    for entry in sink_entries:
+        assert entry["duration_seconds"] > 0
+        assert entry["bytes"] > 0
+        assert entry["rows"] == 2
+        assert entry["rows_per_second"] > 0
+
+    summaries = [entry for entry in entries if entry.get("event") == "pipeline_summary"]
+    assert len(summaries) == 1
+    summary = summaries[0]
+    assert summary["duration_seconds"] > 0
+    assert summary["bytes"] > 0
+    assert summary["rows"] == 2
+    assert summary["rows_per_second"] > 0
+    assert set(summary["stages"].keys()) == expected_stages
+    for stage_name in expected_stages:
+        stage_stats = summary["stages"][stage_name]
+        assert stage_stats["duration_seconds"] > 0
+        assert stage_stats["bytes"] > 0
+        assert isinstance(stage_stats["rows"], int)
+        assert isinstance(stage_stats["rows_per_second"], (int, float))

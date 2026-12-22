@@ -7,6 +7,19 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [0.4.0-alpha.2] - 2026-12-22
+
+### Adicionado
+- **Benchmark de `DuckDbSink` e Consultas de CRM (`benchmarks/run_duckdb_crm_bench.py`):** mede tempo de carga via `DuckDbSink`, pico de RSS em subprocesso isolado por repetição, tamanho do banco e latência mediana de quatro consultas de CRM sobre `estabelecimentos` sintéticos com `cnpj_basico` embaralhado, apagando temporários mesmo em erro ou `Ctrl+C`.
+- **Métricas Estruturadas por Etapa e Diagnóstico de Gargalos (`cnpydge.logging`, `cnpydge.pipeline`, `cnpydge.sinks`):**
+  - `JsonLogFormatter` e `SensitiveDataFilter` passam a propagar e higienizar recursivamente campos estruturados `extra` sem vazar credenciais ou CPFs.
+  - Emissão de duração, bytes, linhas e linhas/s em cada etapa (`download`, `extraction`, `conversion`, `sink_load`, `finalization`) e resumo agregado ao fim da esteira (`pipeline_summary`).
+  - Relatório técnico [docs/benchmarks/pontos-fracos.md](docs/benchmarks/pontos-fracos.md) com os números medidos, escopo não coberto e otimizações candidatas priorizadas.
+- **Limpeza Segura de Artefatos (`scripts/clean_artifacts.py`):** lista por padrão caches (`pytest`, `ruff`, `mypy`, `__pycache__`), arquivos `.coverage*` e temporários `cnpydge_` com seus tamanhos, apagando apenas sob `--apply` sem seguir links simbólicos e preservando `.venv`, `.git`, `.serena`, dados do usuário e `target/` do Cargo (incluído apenas com `--cargo-target`).
+
+### Modificado
+- **`DuckDbSink` em `Mode.PHYSICAL_TABLES`:** junta todas as partições Parquet de cada tabela na `finalize()` e grava ordenado por `cnpj_basico` (ou `codigo` nas tabelas de domínio; sem ordenação quando nenhuma existir), sem índices secundários, aplicando `memory_limit` padrão de `800MB` (configurável no construtor) e diretório de derramamento (`temp_directory`) ao lado do banco removido ao encerrar.
+
 ## [0.4.0-alpha.1] - 2026-12-22
 
 ### Corrigido

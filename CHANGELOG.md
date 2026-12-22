@@ -7,6 +7,11 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [0.4.0-alpha.1] - 2026-12-22
+
+### Corrigido
+- **DuckDB:** execução parcial (`--max-partitions`) não encolhe mais tabelas já carregadas, e erros do banco deixam de aparecer como traceback na CLI.
+
 ### Adicionado
 - **Benchmarks do motor:** suíte Criterion (`engine/benches/parser_bench.rs`) e runner `benchmarks/run_low_storage_bench.py`, que mede vazão, compressão, pico de memória e de disco com dados sintéticos, mantendo uma tabela por vez em disco (`--work-dir` escolhe onde).
 - **Contrato Abstrato `DataSink` e Conector Analítico `DuckDbSink` (`cnpydge.sinks`):**

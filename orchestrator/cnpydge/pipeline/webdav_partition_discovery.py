@@ -1,7 +1,7 @@
 """Provedor de descoberta e catalogação de partições baseado em WebDAV."""
 
 from cnpydge.logging import get_logger
-from cnpydge.network import WebDavCrawler
+from cnpydge.network import NetworkPayloadError, WebDavCrawler
 from cnpydge.pipeline.partition_models import RfbTablePartition, RfbTableRegistry
 from cnpydge.pipeline.pipeline_contracts import PartitionDiscoveryProvider
 
@@ -43,21 +43,18 @@ class WebDavPartitionDiscoveryProvider(PartitionDiscoveryProvider):
         """
         LOGGER.info("Consultando arquivos no repositório WebDAV: '%s'", target_location)
         remote_files = self._crawler.catalog(base_url=target_location)
+        if not remote_files:
+            raise NetworkPayloadError(
+                f"Listagem remota vazia em '{target_location}': nenhum arquivo encontrado.",
+                recoverable=False,
+            )
 
-        normalized_filter: set[str] | None = (
-            {t.lower() for t in table_filter} if table_filter else None
-        )
-
-        partitions: list[RfbTablePartition] = []
+        all_partitions: list[RfbTablePartition] = []
         for rf in remote_files:
             table_kind = self._registry.infer_table_kind(rf.name)
             if not table_kind:
                 continue
-
-            if normalized_filter and table_kind.lower() not in normalized_filter:
-                continue
-
-            partitions.append(
+            all_partitions.append(
                 RfbTablePartition(
                     remote_filename=rf.name,
                     table_canonical_name=table_kind,
@@ -65,6 +62,32 @@ class WebDavPartitionDiscoveryProvider(PartitionDiscoveryProvider):
                     size_bytes=rf.size_bytes,
                     last_modified=rf.last_modified or "",
                 )
+            )
+
+        if not all_partitions:
+            raise NetworkPayloadError(
+                f"Listagem remota em '{target_location}' não contém nenhuma partição reconhecida de CNPJ.",
+                recoverable=False,
+            )
+
+        normalized_filter: set[str] | None = (
+            {t.lower() for t in table_filter} if table_filter else None
+        )
+        partitions: list[RfbTablePartition] = (
+            [
+                p
+                for p in all_partitions
+                if p.table_canonical_name.lower() in normalized_filter
+            ]
+            if normalized_filter
+            else all_partitions
+        )
+        if not partitions:
+            available = sorted({p.table_canonical_name for p in all_partitions})
+            requested = sorted(normalized_filter or set())
+            raise ValueError(
+                f"Nenhuma partição encontrada para o filtro de tabelas {requested}. "
+                f"Tabelas disponíveis na origem: {available}."
             )
 
         if max_partitions is not None and max_partitions > 0:

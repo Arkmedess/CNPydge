@@ -154,11 +154,11 @@ def test_list_files_by_period_parsing_and_filters() -> None:
     assert len(large_files) == 2
 
 
-def test_crawler_handles_http_errors_gracefully() -> None:
-    """Garante que erros de HTTP (ex: 401 Unauthorized ou 500) retornam lista vazia e registram log."""
+def test_crawler_raises_on_http_errors() -> None:
+    """Garante que erros HTTP (ex.: 401 Unauthorized) falhem explicitamente em vez de retornar vazio."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(401, text="Unauthorized")
+        return httpx.Response(401, text="Unauthorized", request=request)
 
     transport = httpx.MockTransport(handler)
     client = httpx.Client(transport=transport)
@@ -166,23 +166,36 @@ def test_crawler_handles_http_errors_gracefully() -> None:
         base_url="https://example.com/webdav", token="invalid-token", client=client
     )
 
-    assert crawler.list_available_periods() == []
-    assert crawler.list_files_by_period("2026-03") == []
+    with pytest.raises(httpx.HTTPStatusError):
+        crawler.list_available_periods()
+    with pytest.raises(httpx.HTTPStatusError):
+        crawler.list_files_by_period("2026-03")
 
 
-def test_crawler_xml_parse_errors_and_context_manager() -> None:
-    """Testa tratamento de XML malformado e uso como gerenciador de contexto."""
+def test_crawler_xml_parse_errors_and_non_multistatus_raise() -> None:
+    """Recusa XML malformado, caracteres ilegais e XML que não seja DAV:multistatus."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text="<xml><malformed>")
+    def malformed_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<xml><malformed>", request=request)
 
-    transport = httpx.MockTransport(handler)
-    client = httpx.Client(transport=transport)
+    client = httpx.Client(transport=httpx.MockTransport(malformed_handler))
     with WebDavCrawler(
         base_url="https://example.com/webdav", token="dummy", client=client
     ) as crawler:
-        assert crawler.list_available_periods() == []
-        assert crawler.list_files_by_period("2026-03") == []
+        with pytest.raises(NetworkPayloadError):
+            crawler.list_available_periods()
+        with pytest.raises(NetworkPayloadError):
+            crawler.list_files_by_period("2026-03")
+
+    error_xml = '<?xml version="1.0"?><d:error xmlns:d="DAV:"><s:message xmlns:s="http://sabredav.org/ns">Manutencao</s:message></d:error>'
+    err_client = httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, text=error_xml, request=req))
+    )
+    with (
+        WebDavCrawler(base_url="https://example.com/webdav", client=err_client) as err_crawler,
+        pytest.raises(NetworkPayloadError, match="multistatus"),
+    ):
+        err_crawler.catalog()
 
 
 def test_crawler_filter_exclude_and_max_size() -> None:
@@ -285,14 +298,41 @@ def test_crawler_catalog_with_base_url_override() -> None:
     """Garante que a passagem de base_url em catalog() atualize o endpoint do crawler."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        assert "novoprovider.gov.br" in str(request.url)
+        url_str = str(request.url)
+        assert "novoprovider.gov.br" in url_str
+        if "2026-03" in url_str:
+            return httpx.Response(200, text=SAMPLE_PERIOD_PROPFIND)
         return httpx.Response(200, text=SAMPLE_ROOT_PROPFIND)
 
     transport = httpx.MockTransport(handler)
     client = httpx.Client(transport=transport)
     with WebDavCrawler(base_url="https://antigo.gov.br", client=client) as crawler:
-        crawler.catalog(base_url="https://novoprovider.gov.br/dados")
+        files = crawler.catalog(base_url="https://novoprovider.gov.br/dados")
         assert crawler.base_url == "https://novoprovider.gov.br/dados"
+        assert len(files) == 2
+
+
+def test_crawler_catalog_fails_on_empty_remote_listing() -> None:
+    """Recusa listagem remota vazia em catalog() em vez de retornar 0 arquivos com sucesso."""
+    empty_multistatus = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<d:multistatus xmlns:d="DAV:">'
+        "  <d:response>"
+        "    <d:href>/public.php/webdav/</d:href>"
+        "    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>"
+        "  </d:response>"
+        "</d:multistatus>"
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(207, text=empty_multistatus)
+        )
+    )
+    with (
+        WebDavCrawler(base_url="https://example.com/webdav", client=client) as crawler,
+        pytest.raises(NetworkPayloadError, match="vazia|nenhum arquivo"),
+    ):
+        crawler.catalog()
 
 
 def test_crawler_handles_malformed_file_size_in_xml() -> None:
@@ -410,7 +450,8 @@ def test_crawler_does_not_retry_on_401_unauthorized() -> None:
         random_fn=lambda: 0.5,
     )
 
-    assert crawler.list_available_periods() == []
+    with pytest.raises(httpx.HTTPStatusError):
+        crawler.list_available_periods()
     assert attempts == 1
     assert recorded_delays == []
 

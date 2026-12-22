@@ -600,3 +600,27 @@ def test_cli_run_with_sink_duckdb_without_optional_dependency_fails_clearly(
     assert "duckdb" in result.stderr.lower()
     assert "Traceback" not in result.stderr
     mock_run.assert_not_called()
+
+
+def test_cli_catalog_fails_when_table_filter_matches_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Garante exit != 0 e erro limpo em cnpydge catalog quando --tables não casa com nada."""
+    mock_crawler_instance = MagicMock()
+    mock_crawler_instance.catalog.return_value = [
+        RemoteFileMetadata(
+            name="Empresas0.zip",
+            url="https://mock/Empresas0.zip",
+            size_bytes=1024,
+        )
+    ]
+    monkeypatch.setattr(
+        "cnpydge.cli.commands.WebDavCrawler",
+        MagicMock(return_value=mock_crawler_instance),
+    )
+
+    runner = CliRunner()
+    res = runner.invoke(app, ["catalog", "--tables", "inexistente"])
+    assert res.exit_code == 1
+    assert "Traceback" not in res.stderr
+    assert "inexistente" in res.stderr

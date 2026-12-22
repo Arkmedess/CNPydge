@@ -329,9 +329,7 @@ class RfbPipelineOrchestrator:
         pipeline_start = time.perf_counter()
         telemetry = _PipelineRunTelemetry()
         self._active_telemetry = telemetry
-
-        if self._sink is not None:
-            self._sink.initialize(self._output_dir)
+        sink_initialized = False
 
         try:
             LOGGER.info(
@@ -345,6 +343,14 @@ class RfbPipelineOrchestrator:
                     max_partitions=max_partitions,
                 )
             )
+            if not partitions:
+                raise ValueError(
+                    f"Listagem remota vazia em '{base_url}': 0 partições selecionadas para processamento."
+                )
+
+            if self._sink is not None:
+                self._sink.initialize(self._output_dir)
+                sink_initialized = True
 
             LOGGER.info(
                 "Total de partições selecionadas para ingestão: %d", len(partitions)
@@ -387,7 +393,7 @@ class RfbPipelineOrchestrator:
                 extra=fin_extra,
             )
         except Exception:
-            if self._sink is not None:
+            if self._sink is not None and sink_initialized:
                 self._sink.rollback()
             raise
         finally:

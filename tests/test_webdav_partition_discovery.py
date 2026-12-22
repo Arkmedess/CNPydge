@@ -2,7 +2,8 @@
 
 from unittest.mock import MagicMock
 
-from cnpydge.network import RemoteFileMetadata, WebDavCrawler
+import pytest
+from cnpydge.network import NetworkPayloadError, RemoteFileMetadata, WebDavCrawler
 from cnpydge.pipeline.partition_models import RfbTableRegistry
 from cnpydge.pipeline.webdav_partition_discovery import WebDavPartitionDiscoveryProvider
 
@@ -82,3 +83,39 @@ def test_webdav_discovery_provider_custom_registry() -> None:
 
     assert len(partitions) == 1
     assert partitions[0].table_canonical_name == "inovadora"
+
+
+def test_webdav_discovery_provider_fails_on_empty_or_unrecognized_listing() -> None:
+    """Recusa listagem remota vazia ou sem nenhuma partição reconhecida de CNPJ."""
+    empty_crawler = MagicMock(spec=WebDavCrawler)
+    empty_crawler.catalog.return_value = []
+    with pytest.raises(NetworkPayloadError, match="vazia|nenhum"):
+        WebDavPartitionDiscoveryProvider(crawler=empty_crawler).discover_partitions(
+            target_location="https://mock/"
+        )
+
+    unrecognized_crawler = MagicMock(spec=WebDavCrawler)
+    unrecognized_crawler.catalog.return_value = [
+        RemoteFileMetadata(name="leiame.zip", url="https://mock/leiame.zip", size_bytes=10)
+    ]
+    with pytest.raises(NetworkPayloadError, match="partição"):
+        WebDavPartitionDiscoveryProvider(
+            crawler=unrecognized_crawler
+        ).discover_partitions(target_location="https://mock/")
+
+
+def test_webdav_discovery_provider_fails_when_table_filter_matches_nothing() -> None:
+    """Falha com erro claro listando tabelas disponíveis quando table_filter não casa com nada."""
+    mock_crawler = MagicMock(spec=WebDavCrawler)
+    mock_crawler.catalog.return_value = [
+        RemoteFileMetadata(
+            name="Empresas0.zip", url="https://mock/Empresas0.zip", size_bytes=100
+        ),
+    ]
+    provider = WebDavPartitionDiscoveryProvider(crawler=mock_crawler)
+
+    with pytest.raises(ValueError, match="empresas"):
+        provider.discover_partitions(
+            target_location="https://mock/",
+            table_filter=["tabela_inexistente"],
+        )

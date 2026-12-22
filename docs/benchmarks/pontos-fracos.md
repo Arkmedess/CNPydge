@@ -30,7 +30,7 @@ Carga sintética de **1.000.000 de linhas** de `estabelecimentos` divididas em *
 
 Medição com **500.000 linhas por tabela** (`--warmup 1 --runs 3 --work-dir target`, motor Rust em `--release`, pico de RSS `326,46 MiB`, pico temporário em disco `110,55 MiB`):
 
-| Tabela | Colunas | CSV (MiB) | Parquet (MiB) | Compressão | Mediana (s) | Linhas/s (`--release`) | Linhas/s (`dev` padrão `uv sync`) |
+| Tabela | Colunas | CSV (MiB) | Parquet (MiB) | Compressão | Mediana (s) | Linhas/s (`--release`) | Linhas/s (`dev`, `maturin develop`) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `estabelecimentos` | 30 | 105,75 | 4,79 | 22,06x | 0,3313 | **1.509.019** | 95.148 |
 | `socios` | 11 | 52,82 | 4,75 | 11,11x | 0,1426 | **3.507.217** | 202.008 |
@@ -41,7 +41,7 @@ Medição com **500.000 linhas por tabela** (`--warmup 1 --runs 3 --work-dir tar
 
 **Gargalos observados no motor de conversão:**
 - **Custo por largura de linha em `estabelecimentos`:** com 30 colunas (datas, códigos, strings Latin-1 -> UTF-8), `estabelecimentos` converte em thread única a `1,51M linhas/s` (2,9x mais devagar por linha que `empresas`), sendo justamente a tabela mais volumosa da Receita Federal (~60M+ linhas distribuídas em 10 partições).
-- **Armadilha do perfil `dev` no `uv sync`:** sem `--config-setting editable-profile=release` (ou `maturin develop --release`), a extensão `_core.so` é compilada sem otimizações (`130,8 MiB` contra `9,1 MiB`), ficando **15,9x mais lenta** em `estabelecimentos` (`95k linhas/s`, abaixo da meta de `150k linhas/s`).
+- **Perfil `dev` do `maturin develop`:** sem `--release`, a extensão `_core.so` é compilada sem otimizações (`130,8 MiB` contra `9,1 MiB`) e fica cerca de **15,9x mais lenta** em `estabelecimentos` (`95k linhas/s`, abaixo da meta de `150k linhas/s`). O `uv sync` padrão já compila em `release` (conferido pelo tamanho do binário).
 
 ---
 
@@ -95,6 +95,6 @@ Em escala maior (**11M linhas**, referência anterior da mesma família de dados
 5. **Hash `SHA-256` incremental durante a escrita ou persistido no checkpoint:**
    - *Onde:* geração/conversão de Parquet + `JsonCheckpointManifestStore` + `build_catalog_manifest`.
    - *Ganho esperado:* evita reler todos os arquivos `.parquet` do disco na etapa `finalization` apenas para montar o `catalog.json`, especialmente útil em retomadas parciais sobre dezenas de gigabytes já convertidos.
-6. **Perfil `--release` explícito em scripts de desenvolvimento e benchmark com `uv`:**
-   - *Onde:* documentação/comandos de setup e `pyproject.toml` (`editable-profile = "release"` ou instrução explícita).
-   - *Ganho esperado:* evita regressão acidental de **15,9x** na conversão Rust quando o ambiente local é sincronizado via `uv sync` padrão.
+6. **`--release` nos comandos de desenvolvimento que medem desempenho:**
+   - *Onde:* documentação dos benchmarks (`maturin develop --release`).
+   - *Ganho esperado:* evita medir por engano um motor **15,9x** mais lento. Não afeta quem instala com `uv sync`.

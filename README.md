@@ -145,10 +145,11 @@ python -m cnpydge --help
 cnpydge catalog --tables empresas,socios
 cnpydge --format json catalog --tables empresas
 
-# 3. Baixar apenas arquivos compactados ou executar a esteira completa (com banco DuckDB opcional)
+# 3. Baixar apenas arquivos compactados ou executar a esteira completa (com banco DuckDB e logs JSON por etapa)
 cnpydge download --output-dir ./zips --tables empresas --max-workers 4
 python -m cnpydge run --output-dir ./dados_parquet --tables empresas,socios --profile balanced_rolling_eviction
 cnpydge run --output-dir ./dados_parquet --tables empresas,socios --sink duckdb
+cnpydge --log-format json run --output-dir ./dados_parquet --tables estabelecimentos --sink duckdb --sink-mode physical_tables
 
 # 4. Converter CSV local avulso e inspecionar/auditar o manifesto catalog.json gerado
 cnpydge convert ./Empresas0.csv ./empresas0.parquet --kind empresas
@@ -180,11 +181,16 @@ from pathlib import Path
 import cnpydge
 
 # 1. Execução da esteira completa com esteira unitária (Rolling Eviction) e materialização opcional em DuckDB
+#    - EXTERNAL_VIEWS: views sobre os Parquets sem copiar dados
+#    - PHYSICAL_TABLES: tabelas físicas ordenadas por cnpj_basico/codigo na finalização (memory_limit padrão de 800MB)
 registros = cnpydge.run_pipeline(
     output_dir="./dados_parquet",
     tables=["empresas", "estabelecimentos"],
     profile=cnpydge.DiskRetentionProfile.BALANCED_ROLLING_EVICTION,
-    sink=cnpydge.DuckDbSink(mode=cnpydge.DuckDbSinkMode.EXTERNAL_VIEWS),
+    sink=cnpydge.DuckDbSink(
+        mode=cnpydge.DuckDbSinkMode.PHYSICAL_TABLES,
+        memory_limit="800MB",
+    ),
 )
 
 for reg in registros:
@@ -262,10 +268,13 @@ CNPydge/
 │   │   ├── logging.py   # Logging estruturado, formato RFC 3339 e sanitização de credenciais
 │   │   └── __main__.py  # Despachador canônico de terminal e contêiner
 │   └── README.md        # Documentação da camada de orquestração
-├── docs/                # Documentação técnica de arquitetura e governança
+├── benchmarks/          # Benchmarks efêmeros do motor Rust e do DuckDbSink/CRM
+├── docs/                # Documentação técnica de arquitetura, benchmarks e governança
 │   ├── adr/             # Registros de Decisão Arquitetural (ADRs 0001 a 0007)
 │   ├── architecture/    # Visão geral de arquitetura, fluxo de dados e esquemas
+│   ├── benchmarks/      # Gargalos medidos, limites e otimizações candidatas
 │   └── governance/      # Política de versionamento SemVer e release gates
+├── scripts/             # Utilitários operacionais (limpeza segura de caches e temporários)
 ├── tests/               # Suíte automatizada com pytest e testes de integração
 ├── Dockerfile           # Imagem multi-stage otimizada com usuário não-root (UID 10001)
 ├── docker-compose.yml   # Orquestração local conteinerizada com limites de recursos
@@ -310,8 +319,13 @@ uv run ruff check .
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 
-# Ensaios de desempenho do motor nativo
+# Ensaios de desempenho do motor nativo, conversão de baixo disco e DuckDbSink/CRM
 cargo bench
+uv run python benchmarks/run_low_storage_bench.py --rows 100000
+uv run python benchmarks/run_duckdb_crm_bench.py --rows 100000 --partitions 4
+
+# Inspeção (dry-run) de caches e temporários pós-teste/benchmark
+uv run python scripts/clean_artifacts.py
 ```
 
 ---
@@ -322,6 +336,7 @@ cargo bench
   - [Visão Geral da Arquitetura](docs/architecture/overview.md) — Camadas, contratos e fronteiras FFI.
   - [Fluxo de Dados Ponta a Ponta](docs/architecture/data-flow.md) — Topologia de memória e esteira sequencial.
   - [Catálogo de Esquemas Colunares](docs/architecture/schemas.md) — Mapeamento completo de tipos Apache Arrow.
+  - [Gargalos Medidos e Otimizações Candidatas](docs/benchmarks/pontos-fracos.md) — Números por etapa, limites do `DuckDbSink` e próximos ganhos.
 - **Registros de Decisão Arquitetural (ADRs):**
   - [ADR-0001: Arquitetura Híbrida Rust e Python](docs/adr/0001-arquitetura-hibrida-rust-python.md)
   - [ADR-0002: Ingestão via Mmap e Zero-Copy com Liberação de GIL](docs/adr/0002-mmap-zero-copy-e-liberacao-de-gil.md)

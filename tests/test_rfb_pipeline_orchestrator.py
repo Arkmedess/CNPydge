@@ -501,3 +501,50 @@ def test_orchestrator_fails_on_zero_partitions_without_side_effects(
     assert not (output_dir / "catalog.json").exists()
     assert not (output_dir / "cnpj.duckdb").exists()
     assert not (output_dir / "pipeline_checkpoint.json").exists()
+
+
+def test_orchestrator_enforces_zip_signature_on_pipeline_download(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ativa verify_zip_signature=True no download padrão da esteira para recusar payload não-ZIP."""
+    import httpx
+    from cnpydge.network import NetworkPayloadError, RetryPolicy
+    from cnpydge.network.downloader import download_file as real_download_file
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(
+                200,
+                content=b"PAYLOAD_BINARIO_SEM_ASSINATURA_PK",
+                headers={"Content-Type": "application/octet-stream"},
+            )
+        )
+    )
+    monkeypatch.setattr(
+        "cnpydge.network.downloader.httpx.Client",
+        lambda **_kw: client,
+    )
+    monkeypatch.setattr(
+        "cnpydge.network.downloader.RetryPolicy",
+        lambda: RetryPolicy(max_attempts=1),
+    )
+    assert real_download_file is not None
+
+    provider = MagicMock()
+    provider.discover_partitions.return_value = [
+        RfbTablePartition(
+            remote_filename="Empresas0.zip",
+            table_canonical_name="empresas",
+            download_url="https://mock/Empresas0.zip",
+            size_bytes=33,
+        )
+    ]
+    orchestrator = RfbPipelineOrchestrator(
+        output_directory=tmp_path / "out",
+        working_directory=tmp_path / "work",
+        discovery_provider=provider,
+    )
+
+    with pytest.raises(NetworkPayloadError, match="ZIP|PK"):
+        orchestrator.run_pipeline()

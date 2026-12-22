@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import zipfile
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -304,6 +305,7 @@ def run_command(
         OSError,
         TimeoutError,
         httpx.HTTPError,
+        zipfile.BadZipFile,
     ) as exc:
         emit_error(
             f"Erro durante a execução do pipeline: {exc}",
@@ -429,7 +431,7 @@ def download_command(
             for partition in partitions
         ]
         downloaded_paths = cnpydge.download_files_concurrently(
-            items, max_workers=max_workers
+            items, max_workers=max_workers, verify_zip_signature=True
         )
     except (
         RuntimeError,
@@ -437,6 +439,7 @@ def download_command(
         OSError,
         TimeoutError,
         httpx.HTTPError,
+        zipfile.BadZipFile,
     ) as exc:
         emit_error(f"Falha ao baixar partições: {exc}", no_color=state.no_color)
         raise typer.Exit(code=1) from None

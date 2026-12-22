@@ -11,6 +11,7 @@ import cnpydge
 from cnpydge.catalog import build_catalog_manifest, write_catalog_manifest
 from cnpydge.logging import get_logger
 from cnpydge.network import WebDavCrawler, download_file
+from cnpydge.network.downloader import download_file as _canonical_download_file
 from cnpydge.network.rfb_source import RFB_WEBDAV_URL
 from cnpydge.pipeline.checkpoint_manifest_store import JsonCheckpointManifestStore
 from cnpydge.pipeline.disk_cleanup_policy import create_disk_cleanup_policy
@@ -87,6 +88,13 @@ class _SinkLoadItem:
     row_count: int
 
 
+def _default_pipeline_downloader(url: str, destination: Path) -> Path:
+    """Baixa partição da esteira exigindo assinatura binária ZIP válida."""
+    if download_file is _canonical_download_file:
+        return download_file(url, destination, verify_zip_signature=True)
+    return download_file(url, destination)
+
+
 class RfbPipelineOrchestrator:
     """Orquestra o ciclo de vida completo de descoberta, download, extração, conversão e descarte."""
 
@@ -125,7 +133,7 @@ class RfbPipelineOrchestrator:
         self._cleanup_policy: DiskCleanupPolicy = (
             cleanup_policy or create_disk_cleanup_policy(self._profile)
         )
-        self._downloader_fn = downloader_fn or download_file
+        self._downloader_fn = downloader_fn or _default_pipeline_downloader
         self._converter_fn = converter_fn or cnpydge.to_parquet
         self._discovery_provider: PartitionDiscoveryProvider = (
             discovery_provider or WebDavPartitionDiscoveryProvider(crawler=crawler)

@@ -358,6 +358,9 @@ def test_orchestrator_skip_fallback_for_minimal_checkpoint_store(
         def is_partition_completed(self, partition_filename: str) -> bool:
             return True
 
+        def is_current(self, partition: RfbTablePartition) -> bool:
+            return True
+
     orchestrator = RfbPipelineOrchestrator(
         output_directory=output_dir,
         working_directory=tmp_path / "work",

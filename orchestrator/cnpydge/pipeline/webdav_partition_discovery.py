@@ -63,6 +63,7 @@ class WebDavPartitionDiscoveryProvider(PartitionDiscoveryProvider):
                     table_canonical_name=table_kind,
                     download_url=rf.url,
                     size_bytes=rf.size_bytes,
+                    last_modified=rf.last_modified or "",
                 )
             )
 

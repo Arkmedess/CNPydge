@@ -76,7 +76,7 @@ v0.1.0 (Fundação & Motor Rust Zero-Copy)
 **Objetivo:** Expandir a entrega analítica com conectores de alta vazão (`DataSink` SPI para DuckDB, PostgreSQL e Object Storage), validar empiricamente a base real completa da RFB (>50M registros), eliminar o reprocessamento mensal integral via comparação diferencial (CDC e SCD Tipo 2) e blindar o ecossistema com Data Contracts, detecção de Schema Drift, quarentena e linhagem OpenLineage.
 
 #### Bloco 1 — Sinks Analíticos de Alta Vazão & Profiling Empírico em Larga Escala
-- [ ] **#12** - `feat(sinks): implementar contrato abstrato DataSink (SPI) e conector analítico para DuckDB`
+- [x] **#12** - `feat(sinks): implementar contrato abstrato DataSink (SPI) e conector analítico para DuckDB`
 - [ ] **#13** - `feat(sinks): implementar conector relacional de alta vazão para PostgreSQL via streaming COPY binário`
 - [ ] **#14** - `feat(sinks): implementar conector de nuvem para Object Storage (S3 / Cloudflare R2 / MinIO) com particionamento Hive`
 - [ ] **#15** - `perf(profiling): ensaio de estresse com base real completa da RFB (>50M registros) e validação empírica de SLAs`

@@ -624,3 +624,22 @@ def test_cli_catalog_fails_when_table_filter_matches_nothing(
     assert res.exit_code == 1
     assert "Traceback" not in res.stderr
     assert "inexistente" in res.stderr
+
+
+def test_cli_run_handles_bad_zip_file_without_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Garante exit != 0 e ausência de traceback quando o extrator levanta BadZipFile."""
+    import zipfile
+
+    def raise_bad_zip(**_kwargs: object) -> list[PartitionProcessingRecord]:
+        raise zipfile.BadZipFile("arquivo ZIP truncado")
+
+    monkeypatch.setattr("cnpydge.run_pipeline", raise_bad_zip)
+    runner = CliRunner()
+    res = runner.invoke(app, ["run", "--output-dir", str(tmp_path / "out")])
+
+    assert res.exit_code == 1
+    assert "Traceback" not in res.stderr
+    assert "ZIP" in res.stderr

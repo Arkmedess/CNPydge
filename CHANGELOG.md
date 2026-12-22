@@ -25,7 +25,7 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - **Limpeza Segura de Artefatos (`scripts/clean_artifacts.py`):** lista por padrão caches (`pytest`, `ruff`, `mypy`, `__pycache__`), arquivos `.coverage*` e temporários `cnpydge_` com seus tamanhos, apagando apenas sob `--apply` sem seguir links simbólicos e preservando `.venv`, `.git`, `.serena`, dados do usuário e `target/` do Cargo (incluído apenas com `--cargo-target`).
 
 ### Modificado
-- **`DuckDbSink` em `Mode.PHYSICAL_TABLES`:** junta todas as partições Parquet de cada tabela na `finalize()` e grava ordenado por `cnpj_basico` (ou `codigo` nas tabelas de domínio; sem ordenação quando nenhuma existir), sem índices secundários, aplicando `memory_limit` padrão de `800MB` (configurável no construtor) e diretório de derramamento (`temp_directory`) ao lado do banco removido ao encerrar.
+- **`DuckDbSink` em `Mode.PHYSICAL_TABLES`:** junta todas as partições Parquet de cada tabela na `finalize()` e grava ordenado por `cnpj_basico` (ou `codigo` nas tabelas de domínio; sem ordenação quando nenhuma existir), sem índices secundários, aplicando `memory_limit` padrão de `5GB` (configurável no construtor) e diretório de derramamento (`temp_directory`) ao lado do banco removido ao encerrar.
 
 ## [0.4.0-alpha.1] - 2026-12-22
 

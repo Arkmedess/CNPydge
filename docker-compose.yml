@@ -11,7 +11,7 @@ services:
       resources:
         limits:
           cpus: "${CNPYDGE_CPU_LIMIT:-4.0}"
-          memory: "${CNPYDGE_MEMORY_LIMIT:-4096M}"
+          memory: "${CNPYDGE_MEMORY_LIMIT:-7168M}"
         reservations:
           cpus: "1.0"
           memory: 512M

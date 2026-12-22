@@ -613,9 +613,9 @@ def test_physical_tables_joins_partitions_and_sorts_on_finalize(
 def test_duckdb_sink_memory_limit_and_adjacent_spill_cleanup(
     tmp_path: Path,
 ) -> None:
-    """Configura memory_limit (padrão 800MB) e temp_directory ao lado do banco sem deixar sobras."""
+    """Configura memory_limit (padrão 5GB) e temp_directory ao lado do banco sem deixar sobras."""
     default_sink = DuckDbSink()
-    assert default_sink.memory_limit == "800MB"
+    assert default_sink.memory_limit == "5GB"
 
     unlimited_sink = DuckDbSink(mode=Mode.PHYSICAL_TABLES, memory_limit=None)
     assert unlimited_sink.memory_limit is None

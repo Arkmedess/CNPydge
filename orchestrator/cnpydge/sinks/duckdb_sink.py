@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import importlib
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final
@@ -128,11 +129,20 @@ class DuckDbSink(DataSink):
                 self._mode.value,
             )
 
+    @contextmanager
+    def _translating_errors(self, context: str) -> Iterator[None]:
+        """Converte erros do DuckDB em RuntimeError, o tipo que os chamadores tratam."""
+        try:
+            yield
+        except self._duckdb.Error as exc:
+            raise RuntimeError(f"Erro do DuckDB ao {context}: {exc}") from exc
+
     def consume_partition(
         self, table_name: str, parquet_path: Path, row_count: int
     ) -> None:
         """Registra uma partição Parquet na view externa ou tabela física da transação atual."""
-        with self._lock:
+        context = f"carregar a tabela '{table_name}'"
+        with self._lock, self._translating_errors(context):
             conn = self._require_connection()
             quoted_table = _quote_identifier(table_name)
             resolved_parquet = Path(parquet_path).resolve()
@@ -180,9 +190,10 @@ class DuckDbSink(DataSink):
         with self._lock:
             conn = self._require_connection()
             try:
-                if self._mode == Mode.PHYSICAL_TABLES:
-                    self._create_physical_indexes(conn)
-                conn.execute("COMMIT")
+                with self._translating_errors("finalizar a carga"):
+                    if self._mode == Mode.PHYSICAL_TABLES:
+                        self._create_physical_indexes(conn)
+                    conn.execute("COMMIT")
                 LOGGER.info(
                     "DuckDbSink finalizado com sucesso em '%s' (%d tabela(s)).",
                     self._db_path,

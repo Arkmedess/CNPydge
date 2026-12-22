@@ -492,3 +492,17 @@ def test_pipeline_checkpoint_resume_with_rolling_eviction_and_idempotent_rerun(
     with duckdb.connect(str(db_path), read_only=True) as conn:
         assert conn.execute("SELECT COUNT(*) FROM empresas").fetchone() == (2,)
         assert conn.execute("SELECT COUNT(*) FROM socios").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("mode", list(Mode))
+def test_corrupted_parquet_raises_runtime_error(tmp_path: Path, mode: Mode) -> None:
+    """A CLI só trata RuntimeError: erro do DuckDB não pode escapar como traceback."""
+    corrupted = tmp_path / "empresas0.parquet"
+    corrupted.write_bytes(b"isto nao e parquet")
+    sink = DuckDbSink(mode=mode)
+    sink.initialize(tmp_path)
+
+    with pytest.raises(RuntimeError, match="empresas"):
+        sink.consume_partition("empresas", corrupted, 1)
+
+    sink.rollback()

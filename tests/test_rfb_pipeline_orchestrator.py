@@ -69,10 +69,20 @@ def test_orchestrator_process_single_partition_rolling_eviction(tmp_path: Path) 
     assert not (work_dir / "Empresas0.csv").exists()
 
 
-def test_orchestrator_skips_already_completed_partition(tmp_path: Path) -> None:
+def test_orchestrator_skips_already_completed_partition(
+    tmp_path: Path,
+    sample_empresa_csv_content: str,
+) -> None:
     """Garante que partições já registradas como concluídas no manifesto sejam ignoradas."""
-    manifest_path = tmp_path / "checkpoint.json"
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    manifest_path = output_dir / "pipeline_checkpoint.json"
     store = JsonCheckpointManifestStore(manifest_path)
+
+    csv_path = tmp_path / "Empresas0.csv"
+    csv_path.write_text(sample_empresa_csv_content, encoding="utf-8")
+    valid_parquet = output_dir / "empresas0.parquet"
+    rows = cnpydge.to_parquet(csv_path, valid_parquet, kind="empresas")
 
     partition = RfbTablePartition(
         remote_filename="Empresas0.zip",
@@ -80,13 +90,13 @@ def test_orchestrator_skips_already_completed_partition(tmp_path: Path) -> None:
         download_url="https://dadosabertos.rfb.gov.br/CNPJ/Empresas0.zip",
     )
 
-    # Registra no manifesto como concluído
+    # Registra no manifesto como concluído dentro do diretório de saída
     store.record_partition_progress(
         PartitionProcessingRecord(
             partition=partition,
             stage=RfbPartitionStage.CONVERSION_COMPLETED,
-            parquet_output_path=tmp_path / "empresas_0.parquet",
-            rows_converted=50,
+            parquet_output_path=valid_parquet,
+            rows_converted=rows,
         )
     )
 
@@ -94,7 +104,7 @@ def test_orchestrator_skips_already_completed_partition(tmp_path: Path) -> None:
     mock_converter = MagicMock()
 
     orchestrator = RfbPipelineOrchestrator(
-        output_directory=tmp_path / "output",
+        output_directory=output_dir,
         working_directory=tmp_path / "work",
         checkpoint_store=store,
         downloader_fn=mock_downloader,
@@ -548,3 +558,49 @@ def test_orchestrator_enforces_zip_signature_on_pipeline_download(
 
     with pytest.raises(NetworkPayloadError, match="ZIP|PK"):
         orchestrator.run_pipeline()
+
+
+def test_orchestrator_rejects_external_parquet_from_custom_checkpoint_before_sink_or_catalog(
+    tmp_path: Path,
+    sample_empresa_csv_content: str,
+) -> None:
+    """Impede leitura, catalogação ou vínculo no DuckDbSink de parquet_path fora de output_dir."""
+    from cnpydge.sinks import DuckDbSink
+
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    csv_path = outside_dir / "Empresas0.csv"
+    csv_path.write_text(sample_empresa_csv_content, encoding="utf-8")
+    outside_pq = outside_dir / "empresas0.parquet"
+    rows = cnpydge.to_parquet(csv_path, outside_pq, kind="empresas")
+
+    partition = RfbTablePartition(
+        remote_filename="Empresas0.zip",
+        table_canonical_name="empresas",
+        download_url="https://mock/Empresas0.zip",
+    )
+    provider = MagicMock()
+    provider.discover_partitions.return_value = [partition]
+
+    tampered_store = MagicMock()
+    tampered_store.is_current.return_value = True
+    tampered_store.get_completed_record.return_value = PartitionProcessingRecord(
+        partition=partition,
+        stage=RfbPartitionStage.CONVERSION_COMPLETED,
+        parquet_output_path=outside_pq,
+        rows_converted=rows,
+    )
+
+    out_dir = tmp_path / "safe_out"
+    orchestrator = RfbPipelineOrchestrator(
+        output_directory=out_dir,
+        working_directory=tmp_path / "work",
+        checkpoint_store=tampered_store,
+        discovery_provider=provider,
+        sink=DuckDbSink(),
+    )
+
+    with pytest.raises(ValueError, match="fora do diretório"):
+        orchestrator.run_pipeline()
+
+    assert not (out_dir / "catalog.json").exists()

@@ -30,7 +30,10 @@ def test_public_facade_exports_canonical_contracts() -> None:
 
     expected_symbols = [
         "DataCatalogManifest",
+        "DataSink",
         "DiskRetentionProfile",
+        "DuckDbSink",
+        "DuckDbSinkMode",
         "NetworkPayloadError",
         "PartitionProcessingRecord",
         "RemoteFileMetadata",
@@ -137,3 +140,13 @@ def test_legacy_modules_backward_compatibility() -> None:
     assert LegacyRemoteFileMetadata is RemoteFileMetadata
     assert legacy_download_file is download_file
     assert legacy_download_files_concurrently is download_files_concurrently
+
+
+def test_sinks_submodule_exports() -> None:
+    """Garante que cnpydge.sinks exponha DataSink, DuckDbSink e Mode."""
+    _ensure_mocked_core()
+    from cnpydge import sinks
+
+    for symbol in ("DataSink", "DuckDbSink", "DuckDbSinkMode", "Mode"):
+        assert hasattr(sinks, symbol)
+        assert symbol in sinks.__all__

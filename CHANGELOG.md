@@ -9,6 +9,11 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 - **Benchmarks do motor:** suíte Criterion (`engine/benches/parser_bench.rs`) e runner `benchmarks/run_low_storage_bench.py`, que mede vazão, compressão, pico de memória e de disco com dados sintéticos, mantendo uma tabela por vez em disco (`--work-dir` escolhe onde).
+- **Contrato Abstrato `DataSink` e Conector Analítico `DuckDbSink` (`cnpydge.sinks`):**
+  - Interface abstrata `DataSink` (`initialize`, `consume_partition`, `finalize`, `rollback`) para desacoplar destinos analíticos e relacionais da esteira principal.
+  - Adaptador `DuckDbSink` com geração automática de `cnpj.duckdb` nos modos `Mode.EXTERNAL_VIEWS` (views SQL sobre as partições Parquet, sem duplicar dados em disco) e `Mode.PHYSICAL_TABLES` (cópia colunar em tabelas físicas com criação de índices em `cnpj_basico` ou `codigo`).
+  - Transação SQL explícita com `rollback()` sem estado parcial em caso de erro, escape seguro para caminhos e identificadores com espaços ou aspas, reexecução idempotente e inclusão automática de partições retomadas por checkpoint sob *Rolling Eviction*.
+  - Dependência opcional `cnpydge[duckdb]`, injeção opcional `sink` em `RfbPipelineOrchestrator` e `cnpydge.run_pipeline`, e flags `--sink duckdb` / `--sink-mode` no subcomando `cnpydge run`.
 
 ## [0.3.0] - 2026-12-12
 

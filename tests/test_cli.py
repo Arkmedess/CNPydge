@@ -512,3 +512,91 @@ def test_cli_error_paths_and_main_usage_exit_code_2(
     )
     assert missing_res.exit_code == 1
     assert "Arquivo Parquet ausente" in missing_res.stderr
+
+
+def test_cli_run_with_sink_duckdb_creates_database(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    sample_empresa_csv_content: str,
+) -> None:
+    """Valida integração da flag --sink duckdb na CLI gerando cnpj.duckdb ponta a ponta."""
+    import zipfile
+
+    import duckdb
+
+    output_dir = tmp_path / "out_cli_duckdb"
+    remote_dir = tmp_path / "remote_cli"
+    remote_dir.mkdir(parents=True)
+    emp_zip = remote_dir / "Empresas0.zip"
+    with zipfile.ZipFile(emp_zip, "w") as zf:
+        zf.writestr("Empresas0.csv", sample_empresa_csv_content)
+
+    mock_provider = MagicMock()
+    mock_provider.discover_partitions.return_value = [
+        RfbTablePartition(
+            remote_filename="Empresas0.zip",
+            table_canonical_name="empresas",
+            download_url="https://mock/Empresas0.zip",
+            size_bytes=emp_zip.stat().st_size,
+        )
+    ]
+    monkeypatch.setattr(
+        "cnpydge.pipeline.rfb_pipeline_orchestrator.WebDavPartitionDiscoveryProvider",
+        MagicMock(return_value=mock_provider),
+    )
+
+    def fake_download(url: str, dest: Path) -> Path:
+        dest.write_bytes(emp_zip.read_bytes())
+        return dest
+
+    monkeypatch.setattr(
+        "cnpydge.pipeline.rfb_pipeline_orchestrator.download_file",
+        fake_download,
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        [
+            "--format",
+            "json",
+            "run",
+            "--output-dir",
+            str(output_dir),
+            "--sink",
+            "duckdb",
+        ],
+    )
+
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "ok"
+    assert payload["total_rows"] == 2
+
+    db_path = output_dir / "cnpj.duckdb"
+    assert db_path.is_file()
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM empresas").fetchone() == (2,)
+
+
+def test_cli_run_with_sink_duckdb_without_optional_dependency_fails_clearly(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Garante que --sink duckdb falhe com mensagem clara em stderr e exit != 0 sem duckdb."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "duckdb", None)
+    mock_run = MagicMock()
+    monkeypatch.setattr("cnpydge.run_pipeline", mock_run)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        ["run", "--output-dir", str(tmp_path / "out"), "--sink", "duckdb"],
+    )
+
+    assert result.exit_code != 0
+    assert "duckdb" in result.stderr.lower()
+    assert "Traceback" not in result.stderr
+    mock_run.assert_not_called()

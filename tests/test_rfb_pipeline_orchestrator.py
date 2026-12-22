@@ -298,3 +298,68 @@ def test_orchestrator_custom_discovery_provider_injection(tmp_path: Path) -> Non
             max_partitions=1,
         )
         mock_process.assert_called_once()
+
+
+def test_orchestrator_depends_only_on_abstract_datasink_contract(
+    tmp_path: Path,
+) -> None:
+    """Valida injeção polimórfica de qualquer DataSink no orquestrador e em cnpydge.run_pipeline (DIP)."""
+    from typing import Any
+
+    from cnpydge.sinks.base_sink import DataSink
+
+    events: list[tuple[str, Any]] = []
+
+    class RecordingSink(DataSink):
+        def initialize(self, destination: str | Path, **kwargs: Any) -> None:
+            events.append(("init", Path(destination)))
+
+        def consume_partition(
+            self, table_name: str, parquet_path: Path, row_count: int
+        ) -> None:
+            events.append(("consume", (table_name, parquet_path.name, row_count)))
+
+        def finalize(self, catalog_manifest: Any) -> None:
+            events.append(("finalize", catalog_manifest.total_rows))
+
+        def rollback(self) -> None:
+            events.append(("rollback", None))
+
+    out_dir = tmp_path / "out_dip"
+    out_dir.mkdir(parents=True)
+    fallback_pq = out_dir / "empresas0.parquet"
+    fallback_pq.write_bytes(b"PAR1")
+
+    partition = RfbTablePartition(
+        remote_filename="Empresas0.zip",
+        table_canonical_name="empresas",
+        download_url="https://fake/Empresas0.zip",
+        size_bytes=128,
+    )
+    mock_provider = MagicMock()
+    mock_provider.discover_partitions.return_value = [partition]
+
+    # Simula checkpoint antigo sem parquet_output_path explícito para exercitar resolução fallback
+    mock_store = MagicMock()
+    mock_store.is_partition_completed.return_value = True
+    mock_store.get_completed_record.return_value = PartitionProcessingRecord(
+        partition=partition,
+        stage=RfbPartitionStage.CONVERSION_COMPLETED,
+        parquet_output_path=None,
+        rows_converted=7,
+    )
+
+    sink = RecordingSink()
+    orchestrator = RfbPipelineOrchestrator(
+        output_directory=out_dir,
+        checkpoint_store=mock_store,
+        discovery_provider=mock_provider,
+        sink=sink,
+    )
+    records = orchestrator.run_pipeline()
+    assert len(records) == 1
+    assert events == [
+        ("init", out_dir),
+        ("consume", ("empresas", "empresas0.parquet", 7)),
+        ("finalize", 7),
+    ]

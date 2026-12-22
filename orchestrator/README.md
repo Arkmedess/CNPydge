@@ -57,6 +57,7 @@ def run_pipeline(
     profile: DiskRetentionProfile = DiskRetentionProfile.BALANCED_ROLLING_EVICTION,
     base_url: str = "https://dadosabertos.rfb.gov.br/CNPJ/",
     max_partitions: int | None = None,
+    sink: DataSink | None = None,
 ) -> list[PartitionProcessingRecord]: ...
 ```
 - Orquestra o ciclo de vida completo: descoberta remota via provedor desacoplado, download temporário, extração atômica de ZIPs, conversão colunar via motor nativo Rust, descarte imediato (*Rolling Eviction*) e emissão automática de `catalog.json` no diretório de saída.
@@ -88,9 +89,13 @@ def write_catalog_manifest(
 
 ### G. Interface de Linha de Comando (`cnpydge.cli`)
 - **Entrypoints:** Script `cnpydge` (registrado via `[project.scripts]`) e módulo executável `python -m cnpydge`.
-- **Subcomandos:** `run`, `convert`, `download`, `catalog`, `inspect`.
+- **Subcomandos:** `run` (com suporte opcional a `--sink duckdb` e `--sink-mode`), `convert`, `download`, `catalog`, `inspect`.
 - **Flags Globais:** `--version` (`-v`), `--format` (`rich` | `json`), `--log-format` (`text` | `json`), `--no-color` (ou variável `NO_COLOR`) e `--verbose` (`--debug`).
 - **Contratos POSIX:** Separação estrita entre dados de negócio (`stdout`) e logs/erros (`stderr`); mapeamento de exit codes (`0` sucesso, `1` falha de execução, `2` sintaxe/parâmetro inválido e `130` para interrupção graciosa `SIGINT`/`SIGTERM` com limpeza de arquivos `.part`/`.tmp`).
+
+### H. Conectores de Destino (`cnpydge.sinks`)
+- `DataSink`: classe base abstrata (`initialize`, `consume_partition`, `finalize`, `rollback`) consumida por injeção em `RfbPipelineOrchestrator`.
+- `DuckDbSink`: conector analítico suportando `Mode.EXTERNAL_VIEWS` (views sobre partições Parquet) e `Mode.PHYSICAL_TABLES` (tabelas físicas com índices em `cnpj_basico` ou `codigo`), carregando `duckdb` sob demanda via extra `cnpydge[duckdb]`.
 
 ## 3. Invariantes Operacionais
 1. **Atomicidade de Downloads:** O arquivo só é promovido de `.part` para a extensão definitiva após validação do `Content-Length`.

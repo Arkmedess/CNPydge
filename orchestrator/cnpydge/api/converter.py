@@ -11,6 +11,7 @@ from cnpydge.pipeline import (
     PartitionProcessingRecord,
     RfbPipelineOrchestrator,
 )
+from cnpydge.sinks.base_sink import DataSink
 
 type TableKindStr = Literal[
     "empresas",
@@ -142,6 +143,7 @@ def run_pipeline(
     profile: DiskRetentionProfile = DiskRetentionProfile.BALANCED_ROLLING_EVICTION,
     base_url: str = "https://dadosabertos.rfb.gov.br/CNPJ/",
     max_partitions: int | None = None,
+    sink: DataSink | None = None,
 ) -> list[PartitionProcessingRecord]:
     """Executa a esteira unificada de ingestão, extração e conversão dos dados da RFB.
 
@@ -153,6 +155,7 @@ def run_pipeline(
             O padrão é BALANCED_ROLLING_EVICTION (baixa, extrai, converte e expurga).
         base_url: URL base do repositório de dados abertos da Receita Federal.
         max_partitions: Limite opcional de partições a processar (útil para testes).
+        sink: Conector opcional implementando `DataSink` para materialização analítica.
 
     Returns:
         Lista com os registros de auditoria de cada partição processada.
@@ -160,6 +163,7 @@ def run_pipeline(
     orchestrator = RfbPipelineOrchestrator(
         output_directory=output_dir,
         retention_profile=profile,
+        sink=sink,
     )
     return orchestrator.run_pipeline(
         base_url=base_url,

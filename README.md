@@ -119,11 +119,13 @@ O catálogo do CNPydge possui mapeamento declarativo e descritores colunares par
 O CNPydge pode ser instalado diretamente no ambiente Python via [`uv`](https://docs.astral.sh/uv/) (recomendado) ou `pip`:
 
 ```bash
-# Instalação rápida via uv
+# Instalação rápida via uv (ou com conector opcional DuckDB)
 uv pip install .
+uv pip install ".[duckdb]"
 
 # Ou via pip convencional
 pip install .
+pip install ".[duckdb]"
 ```
 
 ---
@@ -143,9 +145,10 @@ python -m cnpydge --help
 cnpydge catalog --tables empresas,socios
 cnpydge --format json catalog --tables empresas
 
-# 3. Baixar apenas arquivos compactados ou executar a esteira completa
+# 3. Baixar apenas arquivos compactados ou executar a esteira completa (com banco DuckDB opcional)
 cnpydge download --output-dir ./zips --tables empresas --max-workers 4
 python -m cnpydge run --output-dir ./dados_parquet --tables empresas,socios --profile balanced_rolling_eviction
+cnpydge run --output-dir ./dados_parquet --tables empresas,socios --sink duckdb
 
 # 4. Converter CSV local avulso e inspecionar/auditar o manifesto catalog.json gerado
 cnpydge convert ./Empresas0.csv ./empresas0.parquet --kind empresas
@@ -176,11 +179,12 @@ Integração direta com aplicações Python, esteiras Airflow, Prefect ou script
 from pathlib import Path
 import cnpydge
 
-# 1. Execução da esteira completa com esteira unitária (Rolling Eviction)
+# 1. Execução da esteira completa com esteira unitária (Rolling Eviction) e materialização opcional em DuckDB
 registros = cnpydge.run_pipeline(
     output_dir="./dados_parquet",
     tables=["empresas", "estabelecimentos"],
     profile=cnpydge.DiskRetentionProfile.BALANCED_ROLLING_EVICTION,
+    sink=cnpydge.DuckDbSink(mode=cnpydge.DuckDbSinkMode.EXTERNAL_VIEWS),
 )
 
 for reg in registros:
@@ -254,6 +258,7 @@ CNPydge/
 │   │   ├── catalog/     # Contrato de metadados e manifesto de entrega (catalog.json)
 │   │   ├── cli/         # Interface Typer/Rich com subcomandos, --format json e sinais POSIX
 │   │   ├── pipeline/    # Esteira unitária, extração atômica, checkpoints e limpeza de disco
+│   │   ├── sinks/       # Contrato DataSink e conector analítico DuckDbSink (views e tabelas físicas)
 │   │   ├── logging.py   # Logging estruturado, formato RFC 3339 e sanitização de credenciais
 │   │   └── __main__.py  # Despachador canônico de terminal e contêiner
 │   └── README.md        # Documentação da camada de orquestração

@@ -23,6 +23,7 @@ from cnpydge.pipeline.pipeline_contracts import (
 )
 from cnpydge.pipeline.webdav_partition_discovery import WebDavPartitionDiscoveryProvider
 from cnpydge.pipeline.zip_archive_extractor import StandardZipArchiveExtractor
+from cnpydge.sinks.base_sink import DataSink
 
 LOGGER = get_logger("cnpydge.pipeline.orchestrator")
 
@@ -42,6 +43,7 @@ class RfbPipelineOrchestrator:
         converter_fn: Callable[[str | Path, str | Path, str], int] | None = None,
         discovery_provider: PartitionDiscoveryProvider | None = None,
         crawler: WebDavCrawler | None = None,
+        sink: DataSink | None = None,
     ) -> None:
         """Inicializa o orquestrador com injeção de dependências e configuração de diretórios."""
         self._output_dir: Path = Path(output_directory)
@@ -69,6 +71,7 @@ class RfbPipelineOrchestrator:
         self._discovery_provider: PartitionDiscoveryProvider = (
             discovery_provider or WebDavPartitionDiscoveryProvider(crawler=crawler)
         )
+        self._sink: DataSink | None = sink
 
         self._output_dir.mkdir(parents=True, exist_ok=True)
         self._work_dir.mkdir(parents=True, exist_ok=True)
@@ -159,40 +162,73 @@ class RfbPipelineOrchestrator:
         max_partitions: int | None = None,
     ) -> list[PartitionProcessingRecord]:
         """Descobre os recursos via provedor configurado e executa a esteira sequencial unitária."""
-        LOGGER.info(
-            "Iniciando descoberta de partições no endpoint/localização: '%s'", base_url
-        )
-        partitions: list[RfbTablePartition] = (
-            self._discovery_provider.discover_partitions(
-                target_location=base_url,
-                table_filter=table_filter,
-                max_partitions=max_partitions,
+        if self._sink is not None:
+            self._sink.initialize(self._output_dir)
+
+        try:
+            LOGGER.info(
+                "Iniciando descoberta de partições no endpoint/localização: '%s'",
+                base_url,
             )
-        )
+            partitions: list[RfbTablePartition] = (
+                self._discovery_provider.discover_partitions(
+                    target_location=base_url,
+                    table_filter=table_filter,
+                    max_partitions=max_partitions,
+                )
+            )
 
-        LOGGER.info(
-            "Total de partições selecionadas para ingestão: %d", len(partitions)
-        )
-        results: list[PartitionProcessingRecord] = [
-            self.process_partition(p) for p in partitions
-        ]
+            LOGGER.info(
+                "Total de partições selecionadas para ingestão: %d", len(partitions)
+            )
+            results: list[PartitionProcessingRecord] = []
+            for partition in partitions:
+                record = self.process_partition(partition)
+                self._notify_sink_partition(record)
+                results.append(record)
 
-        manifest = build_catalog_manifest(
-            records=results,
-            output_directory=self._output_dir,
-            source_url=base_url,
-            retention_profile=str(self._profile),
-        )
-        catalog_path = write_catalog_manifest(
-            manifest,
-            self._output_dir / "catalog.json",
-        )
+            manifest = build_catalog_manifest(
+                records=results,
+                output_directory=self._output_dir,
+                source_url=base_url,
+                retention_profile=str(self._profile),
+            )
+            catalog_path = write_catalog_manifest(
+                manifest,
+                self._output_dir / "catalog.json",
+            )
+            if self._sink is not None:
+                self._sink.finalize(manifest)
+        except Exception:
+            if self._sink is not None:
+                self._sink.rollback()
+            raise
+
         LOGGER.info(
             "Esteira de ingestão concluída: %d partições processadas; catálogo salvo em '%s'.",
             len(results),
             catalog_path,
         )
         return results
+
+    def _notify_sink_partition(self, record: PartitionProcessingRecord) -> None:
+        """Notifica o DataSink injetado sobre uma partição concluída ou restaurada do checkpoint."""
+        if (
+            self._sink is None
+            or record.stage != RfbPartitionStage.CONVERSION_COMPLETED
+        ):
+            return
+        parquet_path = (
+            record.parquet_output_path
+            if record.parquet_output_path is not None
+            else self._output_dir
+            / f"{Path(record.partition.remote_filename).stem.lower()}.parquet"
+        )
+        self._sink.consume_partition(
+            record.partition.table_canonical_name,
+            parquet_path,
+            record.rows_converted,
+        )
 
     def _resolve_skipped_record(
         self,

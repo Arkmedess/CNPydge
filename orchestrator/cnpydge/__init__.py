@@ -23,10 +23,14 @@ from cnpydge.pipeline import (
     RfbPipelineOrchestrator,
     RfbTablePartition,
 )
+from cnpydge.sinks import DataSink, DuckDbSink, DuckDbSinkMode
 
 __all__: list[str] = [
     "DataCatalogManifest",
+    "DataSink",
     "DiskRetentionProfile",
+    "DuckDbSink",
+    "DuckDbSinkMode",
     "NetworkPayloadError",
     "PartitionProcessingRecord",
     "RemoteFileMetadata",

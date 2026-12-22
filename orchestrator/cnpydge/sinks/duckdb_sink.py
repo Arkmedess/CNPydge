@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import shutil
 import threading
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from enum import StrEnum
@@ -114,6 +115,8 @@ class DuckDbSink(DataSink):
         self._conn: Any | None = None
         self._table_partitions: dict[str, list[Path]] = {}
         self._table_columns: dict[str, tuple[str, ...]] = {}
+        self._table_rows: dict[str, int] = {}
+        self._table_bytes: dict[str, int] = {}
         self._ingested_tables: set[str] = set()
 
     @property
@@ -165,6 +168,8 @@ class DuckDbSink(DataSink):
             self._conn = conn
             self._table_partitions.clear()
             self._table_columns.clear()
+            self._table_rows.clear()
+            self._table_bytes.clear()
             self._ingested_tables.clear()
             LOGGER.info(
                 "DuckDbSink inicializado em '%s' (modo=%s, memory_limit=%s).",
@@ -202,6 +207,9 @@ class DuckDbSink(DataSink):
             if resolved_parquet in partitions:
                 return
 
+            start = time.perf_counter()
+            parquet_bytes = resolved_parquet.stat().st_size
+
             if self._mode == Mode.EXTERNAL_VIEWS:
                 is_first_partition = table_name not in self._ingested_tables
                 partitions.append(resolved_parquet)
@@ -213,31 +221,80 @@ class DuckDbSink(DataSink):
                     f"CREATE OR REPLACE VIEW {quoted_table} AS "
                     f"SELECT * FROM read_parquet({parquet_list_sql})"
                 )
-                return
+            else:
+                single_parquet_sql = _format_parquet_list([resolved_parquet])
+                schema_rows = conn.execute(
+                    f"DESCRIBE SELECT * FROM read_parquet({single_parquet_sql})"
+                ).fetchall()
+                columns = tuple(str(row[0]) for row in schema_rows)
+                partitions.append(resolved_parquet)
+                self._table_columns.setdefault(table_name, columns)
+                self._ingested_tables.add(table_name)
 
-            single_parquet_sql = _format_parquet_list([resolved_parquet])
-            schema_rows = conn.execute(
-                f"DESCRIBE SELECT * FROM read_parquet({single_parquet_sql})"
-            ).fetchall()
-            columns = tuple(str(row[0]) for row in schema_rows)
-            partitions.append(resolved_parquet)
-            self._table_columns.setdefault(table_name, columns)
-            self._ingested_tables.add(table_name)
+            elapsed = max(time.perf_counter() - start, 1e-9)
+            self._table_rows[table_name] = (
+                self._table_rows.get(table_name, 0) + row_count
+            )
+            self._table_bytes[table_name] = (
+                self._table_bytes.get(table_name, 0) + parquet_bytes
+            )
+            LOGGER.info(
+                "Partição '%s' carregada em '%s' (%d linhas, %d bytes em %.3fs).",
+                resolved_parquet.name,
+                table_name,
+                row_count,
+                parquet_bytes,
+                elapsed,
+                extra={
+                    "event": "sink_partition_loaded",
+                    "stage": "sink_load",
+                    "table": table_name,
+                    "partition": resolved_parquet.name,
+                    "mode": self._mode.value,
+                    "duration_seconds": round(elapsed, 6),
+                    "bytes": parquet_bytes,
+                    "rows": row_count,
+                    "rows_per_second": round(row_count / elapsed, 2),
+                },
+            )
 
     def finalize(self, catalog_manifest: Any) -> None:
         """Materializa tabelas físicas ordenadas (quando aplicável), confirma a transação e fecha o banco."""
         del catalog_manifest
         with self._lock:
             conn = self._require_connection()
+            start = time.perf_counter()
             try:
                 with self._translating_errors("finalizar a carga"):
                     if self._mode == Mode.PHYSICAL_TABLES:
                         self._materialize_physical_tables(conn)
                     conn.execute("COMMIT")
+                elapsed = max(time.perf_counter() - start, 1e-9)
+                total_rows = sum(self._table_rows.values())
+                input_bytes = sum(self._table_bytes.values())
+                db_bytes = (
+                    self._db_path.stat().st_size
+                    if self._db_path is not None and self._db_path.is_file()
+                    else input_bytes
+                )
                 LOGGER.info(
-                    "DuckDbSink finalizado com sucesso em '%s' (%d tabela(s)).",
+                    "DuckDbSink finalizado com sucesso em '%s' (%d tabela(s), %d linhas, %d bytes em %.3fs).",
                     self._db_path,
                     len(self._ingested_tables),
+                    total_rows,
+                    db_bytes,
+                    elapsed,
+                    extra={
+                        "event": "sink_finalized",
+                        "stage": "finalization",
+                        "mode": self._mode.value,
+                        "tables": len(self._ingested_tables),
+                        "duration_seconds": round(elapsed, 6),
+                        "bytes": db_bytes,
+                        "input_bytes": input_bytes,
+                        "rows": total_rows,
+                        "rows_per_second": round(total_rows / elapsed, 2),
+                    },
                 )
             except BaseException:
                 self._rollback_quietly(conn)
@@ -293,6 +350,7 @@ class DuckDbSink(DataSink):
     def _materialize_physical_tables(self, conn: Any) -> None:
         """Une todas as partições de cada tabela e grava ordenado pela chave primária natural."""
         for table_name, partitions in self._table_partitions.items():
+            t0 = time.perf_counter()
             self._drop_conflicting_relation(conn, table_name)
             quoted_table = _quote_identifier(table_name)
             parquet_list_sql = _format_parquet_list(partitions)
@@ -305,6 +363,27 @@ class DuckDbSink(DataSink):
             conn.execute(
                 f"CREATE OR REPLACE TABLE {quoted_table} AS "
                 f"SELECT * FROM read_parquet({parquet_list_sql}){order_clause}"
+            )
+            elapsed = max(time.perf_counter() - t0, 1e-9)
+            table_rows = self._table_rows.get(table_name, 0)
+            table_bytes = self._table_bytes.get(table_name, 0)
+            LOGGER.info(
+                "Tabela física '%s' materializada (%d partição(ões), %d linhas em %.3fs).",
+                table_name,
+                len(partitions),
+                table_rows,
+                elapsed,
+                extra={
+                    "event": "sink_table_materialized",
+                    "stage": "finalization",
+                    "table": table_name,
+                    "partitions": len(partitions),
+                    "order_by": order_column,
+                    "duration_seconds": round(elapsed, 6),
+                    "bytes": table_bytes,
+                    "rows": table_rows,
+                    "rows_per_second": round(table_rows / elapsed, 2),
+                },
             )
 
     def _cleanup_failed_init(
@@ -338,6 +417,8 @@ class DuckDbSink(DataSink):
         self._spill_dir = None
         self._table_partitions.clear()
         self._table_columns.clear()
+        self._table_rows.clear()
+        self._table_bytes.clear()
         self._ingested_tables.clear()
         try:
             conn.close()

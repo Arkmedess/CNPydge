@@ -506,3 +506,48 @@ def test_corrupted_parquet_raises_runtime_error(tmp_path: Path, mode: Mode) -> N
         sink.consume_partition("empresas", corrupted, 1)
 
     sink.rollback()
+
+
+@pytest.mark.parametrize("sink_mode", list(Mode))
+def test_partial_rerun_keeps_previously_loaded_partitions(
+    tmp_path: Path, sample_empresa_csv_content: str, sink_mode: Mode
+) -> None:
+    """Uma execução limitada não pode encolher a tabela já carregada."""
+    output_dir = tmp_path / "out"
+    names = ["Empresas0.zip", "Empresas1.zip"]
+
+    def downloader(url: str, dest: Path) -> Path:
+        with zipfile.ZipFile(dest, "w") as zf:
+            zf.writestr(dest.with_suffix(".csv").name, sample_empresa_csv_content)
+        return dest
+
+    crawler = MagicMock()
+    crawler.catalog.return_value = [
+        RemoteFileMetadata(name=name, url=f"https://mock/{name}", size_bytes=1)
+        for name in names
+    ]
+
+    def run(**limits: int) -> None:
+        RfbPipelineOrchestrator(
+            output_directory=output_dir,
+            working_directory=tmp_path / "work",
+            downloader_fn=downloader,
+            crawler=crawler,
+            sink=DuckDbSink(mode=sink_mode),
+        ).run_pipeline(**limits)
+
+    def count() -> int:
+        with duckdb.connect(str(output_dir / "cnpj.duckdb"), read_only=True) as conn:
+            return conn.execute("SELECT COUNT(*) FROM empresas").fetchone()[0]
+
+    run()
+    full_count = count()
+    run(max_partitions=1)
+
+    assert full_count == 4
+    assert count() == full_count
+
+    # Um Parquet apagado pelo usuário não derruba a execução parcial: fica de fora.
+    (output_dir / "empresas1.parquet").unlink()
+    run(max_partitions=1)
+    assert count() == 2

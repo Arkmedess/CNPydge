@@ -545,3 +545,134 @@ def test_partial_rerun_keeps_previously_loaded_partitions(
     (output_dir / "empresas1.parquet").unlink()
     run(max_partitions=1)
     assert count() == 2
+
+
+def test_physical_tables_joins_partitions_and_sorts_on_finalize(
+    tmp_path: Path,
+) -> None:
+    """Mode.PHYSICAL_TABLES junta partições na finalize() ordenando por cnpj_basico, codigo ou sem ordem."""
+    emp0 = tmp_path / "empresas0.parquet"
+    emp1 = tmp_path / "empresas1.parquet"
+    cnaes0 = tmp_path / "cnaes0.parquet"
+    cnaes1 = tmp_path / "cnaes1.parquet"
+    notas0 = tmp_path / "notas0.parquet"
+    notas1 = tmp_path / "notas1.parquet"
+
+    _write_empresas_parquet(
+        emp0, [("50000000", "CINCO", 50.0), ("10000000", "UM", 10.0)]
+    )
+    _write_empresas_parquet(
+        emp1,
+        [
+            ("30000000", "TRES", 30.0),
+            ("05000000", "MEIO", 5.0),
+            ("20000000", "DOIS", 20.0),
+        ],
+    )
+    _write_cnaes_parquet(cnaes0, [(6202300, "CONSULTORIA"), (6201501, "SOFTWARE")])
+    _write_cnaes_parquet(cnaes1, [(4711301, "HIPERMERCADO")])
+    _write_custom_parquet(notas0, ["z-nota", "a-nota"])
+    _write_custom_parquet(notas1, ["m-nota"])
+
+    db_path = tmp_path / "ordenado" / "cnpj.duckdb"
+    sink = DuckDbSink(mode=Mode.PHYSICAL_TABLES)
+    sink.initialize(db_path)
+    sink.consume_partition("empresas", emp0, 2)
+    sink.consume_partition("empresas", emp1, 3)
+    sink.consume_partition("cnaes", cnaes0, 2)
+    sink.consume_partition("cnaes", cnaes1, 1)
+    sink.consume_partition("notas", notas0, 2)
+    sink.consume_partition("notas", notas1, 1)
+    sink.finalize(None)
+
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        empresas_cnpjs = [
+            row[0]
+            for row in conn.execute("SELECT cnpj_basico FROM empresas").fetchall()
+        ]
+        cnaes_codigos = [
+            row[0] for row in conn.execute("SELECT codigo FROM cnaes").fetchall()
+        ]
+        notas_vals = [
+            row[0] for row in conn.execute("SELECT observacao FROM notas").fetchall()
+        ]
+        index_count = conn.execute("SELECT COUNT(*) FROM duckdb_indexes()").fetchone()
+
+    assert empresas_cnpjs == [
+        "05000000",
+        "10000000",
+        "20000000",
+        "30000000",
+        "50000000",
+    ]
+    assert cnaes_codigos == [4711301, 6201501, 6202300]
+    assert notas_vals == ["z-nota", "a-nota", "m-nota"]
+    assert index_count == (0,)
+
+
+def test_duckdb_sink_memory_limit_and_adjacent_spill_cleanup(
+    tmp_path: Path,
+) -> None:
+    """Configura memory_limit (padrão 800MB) e temp_directory ao lado do banco sem deixar sobras."""
+    default_sink = DuckDbSink()
+    assert default_sink.memory_limit == "800MB"
+
+    unlimited_sink = DuckDbSink(mode=Mode.PHYSICAL_TABLES, memory_limit=None)
+    assert unlimited_sink.memory_limit is None
+
+    with pytest.raises(ValueError, match="memória"):
+        DuckDbSink(memory_limit="   ")
+
+    db_dir = tmp_path / "destino_banco"
+    db_path = db_dir / "cnpj.duckdb"
+    custom_sink = DuckDbSink(mode=Mode.PHYSICAL_TABLES, memory_limit="128MB")
+    assert custom_sink.memory_limit == "128MB"
+
+    custom_sink.initialize(db_path)
+    assert custom_sink._conn is not None
+    temp_dir_setting = str(
+        custom_sink._conn.execute(
+            "SELECT current_setting('temp_directory')"
+        ).fetchone()[0]
+    )
+    mem_setting = str(
+        custom_sink._conn.execute("SELECT current_setting('memory_limit')").fetchone()[
+            0
+        ]
+    )
+    assert Path(temp_dir_setting).parent == db_dir.resolve()
+    assert any(token in mem_setting.upper() for token in ("128", "122"))
+
+    # Simula arquivo derramado no diretório de spill durante ordenação pesada
+    spill_dir = Path(temp_dir_setting)
+    spill_dir.mkdir(parents=True, exist_ok=True)
+    (spill_dir / "duckdb_temp_storage_0.block").write_bytes(b"spill")
+
+    emp_pq = tmp_path / "empresas0.parquet"
+    _write_empresas_parquet(emp_pq, [("00000002", "B", 2.0), ("00000001", "A", 1.0)])
+    custom_sink.consume_partition("empresas", emp_pq, 2)
+    custom_sink.finalize(None)
+
+    assert not spill_dir.exists()
+    assert [p.name for p in db_dir.iterdir()] == ["cnpj.duckdb"]
+
+    # Mesmo comportamento de limpeza do diretório de spill em rollback e falha na finalize()
+    rollback_sink = DuckDbSink(mode=Mode.PHYSICAL_TABLES, memory_limit="128MB")
+    rollback_sink.initialize(db_path)
+    spill_dir.mkdir(parents=True, exist_ok=True)
+    (spill_dir / "orphan.block").write_bytes(b"spill")
+    rollback_sink.consume_partition("empresas", emp_pq, 2)
+    emp_pq.unlink()
+    with pytest.raises(RuntimeError, match="finalizar"):
+        rollback_sink.finalize(None)
+
+    assert not spill_dir.exists()
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        assert [
+            r[0] for r in conn.execute("SELECT cnpj_basico FROM empresas").fetchall()
+        ] == ["00000001", "00000002"]
+
+    bad_limit_sink = DuckDbSink(memory_limit="limite_invalido_xyz")
+    with pytest.raises(RuntimeError):
+        bad_limit_sink.initialize(db_dir / "invalido.duckdb")
+    assert [p.name for p in db_dir.iterdir()] == ["cnpj.duckdb"]

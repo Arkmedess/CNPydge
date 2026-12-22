@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import shutil
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -24,6 +25,28 @@ class Mode(StrEnum):
 
 
 DuckDbSinkMode = Mode
+DEFAULT_MEMORY_LIMIT = "800MB"
+_ORDER_CANDIDATE_COLUMNS: tuple[str, ...] = ("cnpj_basico", "codigo")
+
+
+def _normalize_memory_limit(memory_limit: str | None) -> str | None:
+    """Valida e normaliza o limite de memória do DuckDB, permitindo None para desativá-lo."""
+    if memory_limit is None:
+        return None
+    if "\x00" in memory_limit or not memory_limit.strip():
+        raise ValueError(
+            "Limite de memória do DuckDB não pode ser vazio ou conter byte nulo; use None para desativar."
+        )
+    return memory_limit.strip()
+
+
+def _select_order_column(columns: Sequence[str]) -> str | None:
+    """Seleciona a coluna prioritária de ordenação física da tabela, quando disponível."""
+    by_lower = {col.lower(): col for col in columns}
+    for candidate in _ORDER_CANDIDATE_COLUMNS:
+        if candidate in by_lower:
+            return by_lower[candidate]
+    return None
 
 
 def _load_duckdb() -> Any:
@@ -78,15 +101,19 @@ class DuckDbSink(DataSink):
         self,
         mode: Mode | str = Mode.EXTERNAL_VIEWS,
         database_filename: str = "cnpj.duckdb",
+        memory_limit: str | None = DEFAULT_MEMORY_LIMIT,
     ) -> None:
         """Inicializa o conector validando a disponibilidade da dependência opcional duckdb."""
         self._duckdb: Any = _load_duckdb()
         self._mode: Mode = Mode(mode)
         self._database_filename: str = database_filename
+        self._memory_limit: str | None = _normalize_memory_limit(memory_limit)
         self._lock: threading.RLock = threading.RLock()
         self._db_path: Path | None = None
+        self._spill_dir: Path | None = None
         self._conn: Any | None = None
         self._table_partitions: dict[str, list[Path]] = {}
+        self._table_columns: dict[str, tuple[str, ...]] = {}
         self._ingested_tables: set[str] = set()
 
     @property
@@ -95,12 +122,17 @@ class DuckDbSink(DataSink):
         return self._mode
 
     @property
+    def memory_limit(self) -> str | None:
+        """Retorna o limite de memória configurado para o DuckDB ou None quando ilimitado."""
+        return self._memory_limit
+
+    @property
     def database_path(self) -> Path | None:
         """Retorna o caminho resolvido do arquivo .duckdb após initialize()."""
         return self._db_path
 
     def initialize(self, destination: str | Path, **kwargs: Any) -> None:
-        """Abre a conexão com o banco DuckDB e inicia transação atômica de carga."""
+        """Abre a conexão com o banco DuckDB, configura spill/memória e inicia transação atômica."""
         with self._lock:
             if self._conn is not None:
                 self.rollback()
@@ -109,22 +141,36 @@ class DuckDbSink(DataSink):
 
             db_path = _resolve_database_path(destination, self._database_filename)
             db_path.parent.mkdir(parents=True, exist_ok=True)
+            created_db_path = None if db_path.exists() else db_path
+            spill_dir = db_path.resolve().parent / f"{db_path.name}.tmp"
+            conn: Any | None = None
             try:
                 conn = self._duckdb.connect(str(db_path))
+                conn.execute(
+                    f"SET temp_directory = {_quote_sql_string(spill_dir.as_posix())}"
+                )
+                if self._memory_limit is not None:
+                    conn.execute(
+                        f"SET memory_limit = {_quote_sql_string(self._memory_limit)}"
+                    )
                 conn.execute("BEGIN TRANSACTION")
             except (self._duckdb.Error, RuntimeError, OSError) as exc:
+                self._cleanup_failed_init(conn, spill_dir, created_db_path)
                 raise RuntimeError(
                     f"Não foi possível adquirir lock ou abrir o banco DuckDB em '{db_path}': {exc}"
                 ) from exc
 
             self._db_path = db_path
+            self._spill_dir = spill_dir
             self._conn = conn
             self._table_partitions.clear()
+            self._table_columns.clear()
             self._ingested_tables.clear()
             LOGGER.info(
-                "DuckDbSink inicializado em '%s' (modo=%s).",
+                "DuckDbSink inicializado em '%s' (modo=%s, memory_limit=%s).",
                 db_path,
                 self._mode.value,
+                self._memory_limit or "default",
             )
 
     @contextmanager
@@ -155,14 +201,13 @@ class DuckDbSink(DataSink):
             partitions = self._table_partitions.setdefault(table_name, [])
             if resolved_parquet in partitions:
                 return
-            is_first_partition = table_name not in self._ingested_tables
-            partitions.append(resolved_parquet)
-
-            if is_first_partition:
-                self._drop_conflicting_relation(conn, table_name)
-                self._ingested_tables.add(table_name)
 
             if self._mode == Mode.EXTERNAL_VIEWS:
+                is_first_partition = table_name not in self._ingested_tables
+                partitions.append(resolved_parquet)
+                if is_first_partition:
+                    self._drop_conflicting_relation(conn, table_name)
+                    self._ingested_tables.add(table_name)
                 parquet_list_sql = _format_parquet_list(partitions)
                 conn.execute(
                     f"CREATE OR REPLACE VIEW {quoted_table} AS "
@@ -171,30 +216,32 @@ class DuckDbSink(DataSink):
                 return
 
             single_parquet_sql = _format_parquet_list([resolved_parquet])
-            if is_first_partition:
-                conn.execute(
-                    f"CREATE OR REPLACE TABLE {quoted_table} AS "
-                    f"SELECT * FROM read_parquet({single_parquet_sql})"
-                )
-            else:
-                conn.execute(
-                    f"INSERT INTO {quoted_table} "
-                    f"SELECT * FROM read_parquet({single_parquet_sql})"
-                )
+            schema_rows = conn.execute(
+                f"DESCRIBE SELECT * FROM read_parquet({single_parquet_sql})"
+            ).fetchall()
+            columns = tuple(str(row[0]) for row in schema_rows)
+            partitions.append(resolved_parquet)
+            self._table_columns.setdefault(table_name, columns)
+            self._ingested_tables.add(table_name)
 
     def finalize(self, catalog_manifest: Any) -> None:
-        """Confirma a transação e fecha o banco."""
+        """Materializa tabelas físicas ordenadas (quando aplicável), confirma a transação e fecha o banco."""
         del catalog_manifest
         with self._lock:
             conn = self._require_connection()
             try:
                 with self._translating_errors("finalizar a carga"):
+                    if self._mode == Mode.PHYSICAL_TABLES:
+                        self._materialize_physical_tables(conn)
                     conn.execute("COMMIT")
                 LOGGER.info(
                     "DuckDbSink finalizado com sucesso em '%s' (%d tabela(s)).",
                     self._db_path,
                     len(self._ingested_tables),
                 )
+            except BaseException:
+                self._rollback_quietly(conn)
+                raise
             finally:
                 self._close_connection(conn)
 
@@ -243,9 +290,57 @@ class DuckDbSink(DataSink):
         elif self._mode == Mode.EXTERNAL_VIEWS and existing_type == "BASE TABLE":
             conn.execute(f"DROP TABLE {quoted_table}")
 
+    def _materialize_physical_tables(self, conn: Any) -> None:
+        """Une todas as partições de cada tabela e grava ordenado pela chave primária natural."""
+        for table_name, partitions in self._table_partitions.items():
+            self._drop_conflicting_relation(conn, table_name)
+            quoted_table = _quote_identifier(table_name)
+            parquet_list_sql = _format_parquet_list(partitions)
+            order_column = _select_order_column(self._table_columns.get(table_name, ()))
+            order_clause = (
+                f" ORDER BY {_quote_identifier(order_column)}"
+                if order_column is not None
+                else ""
+            )
+            conn.execute(
+                f"CREATE OR REPLACE TABLE {quoted_table} AS "
+                f"SELECT * FROM read_parquet({parquet_list_sql}){order_clause}"
+            )
+
+    def _cleanup_failed_init(
+        self,
+        conn: Any | None,
+        spill_dir: Path,
+        created_db_path: Path | None,
+    ) -> None:
+        """Fecha recursos parciais e remove arquivos criados por um initialize() que falhou."""
+        if conn is not None:
+            try:
+                conn.close()
+            except (self._duckdb.Error, RuntimeError, OSError):
+                pass
+        shutil.rmtree(spill_dir, ignore_errors=True)
+        if created_db_path is not None:
+            created_db_path.unlink(missing_ok=True)
+            Path(f"{created_db_path}.wal").unlink(missing_ok=True)
+
+    def _rollback_quietly(self, conn: Any) -> None:
+        """Tenta desfazer a transação ativa sem mascarar a exceção primária."""
+        try:
+            conn.execute("ROLLBACK")
+        except (self._duckdb.Error, RuntimeError, OSError):
+            pass
+
     def _close_connection(self, conn: Any) -> None:
-        """Limpa estruturas da transação e encerra graciosamente a conexão DuckDB."""
+        """Limpa estruturas da transação, encerra a conexão e remove o diretório de spill."""
+        spill_dir = self._spill_dir
         self._conn = None
+        self._spill_dir = None
         self._table_partitions.clear()
+        self._table_columns.clear()
         self._ingested_tables.clear()
-        conn.close()
+        try:
+            conn.close()
+        finally:
+            if spill_dir is not None:
+                shutil.rmtree(spill_dir, ignore_errors=True)

@@ -7,6 +7,11 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+### Adicionado
+- **Rodada mensal (`scripts/run_monthly.py`):** monta o mês mais recente completo, publica em `dados/atual` somente em caso de sucesso e mantém o mês anterior; exemplo de timer do systemd em `deploy/systemd`.
+- **Tabela `estabelecimentos_ativos`** no modo `PHYSICAL_TABLES`, ordenada para filtros por UF e atividade.
+- **`cnpydge.query.open_readonly`:** abre a base só para leitura, sem acesso externo, com 512MB e 1 thread.
+
 ### Corrigido
 - **Nenhum download funcionava:** o endereço padrão da Receita saiu do ar e o atual exige autenticação. O padrão agora é o compartilhamento público oficial; `CNPYDGE_WEBDAV_TOKEN` substitui o identificador se ele mudar.
 - **Base nova da Receita era ignorada:** o checkpoint reconhecia partições só pelo nome, que se repete todo mês. Agora considera endereço, tamanho e data de modificação; o DuckDB não mistura meses. Checkpoints de versões anteriores são reprocessados uma vez, e um armazenamento de checkpoint próprio precisa implementar `is_current`.

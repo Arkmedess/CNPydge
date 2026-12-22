@@ -259,6 +259,15 @@ print(df_filtrado.head(5))
 
 ---
 
+## Base Mensal e Consultas do CRM
+
+```bash
+uv sync
+uv run python scripts/run_monthly.py --data-dir dados --now   # primeira rodada, manual
+```
+
+O script monta o mês mais recente em `dados/AAAA-MM` e só aponta `dados/atual` para ele se as 10 tabelas ficarem completas; guarda o mês anterior. Se falhar, rode de novo: as partições já convertidas não são baixadas outra vez. Para a checagem diária há um exemplo de timer em [deploy/systemd](deploy/systemd). Consultas, permissões e LGPD: [docs/seguranca.md](docs/seguranca.md).
+
 ## Estrutura do Repositório
 
 O projeto é estruturado em fronteiras arquiteturais claras de acordo com os princípios SOLID e as diretrizes do [ADR-0007](docs/adr/0007-desacoplamento-solid-e-descritores-colunares.md):

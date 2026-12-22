@@ -29,6 +29,7 @@
   - [1. Linha de Comando (CLI)](#1-linha-de-comando-cli)
   - [2. Contêiner Docker & Compose](#2-contêiner-docker--compose)
   - [3. Uso Programático em Python](#3-uso-programático-em-python)
+- [Validações de Integridade e Arquivos Recusados](#validações-de-integridade-e-arquivos-recusados)
 - [Consumo Analítico Instantâneo (DuckDB & Polars)](#consumo-analítico-instantâneo-duckdb--polars)
 - [Estrutura do Repositório](#estrutura-do-repositório)
 - [Desenvolvimento & Engenharia de Qualidade](#desenvolvimento--engenharia-de-qualidade)
@@ -204,6 +205,17 @@ total_linhas = cnpydge.to_parquet(
 )
 print(f"Total de registros convertidos: {total_linhas}")
 ```
+
+---
+
+## Validações de Integridade e Arquivos Recusados
+
+A esteira encerra com código de saída diferente de zero, mensagem direta em `stderr` (sem traceback) e sem efeitos colaterais no banco ou no catálogo quando encontra entradas inválidas ou suspeitas:
+
+- **Origem WebDAV e filtros:** erros HTTP, respostas XML ilegíveis ou fora de `DAV:multistatus`, declarações `DOCTYPE`/entidades expansivas, `href` com `..`, separadores de diretório (`/` ou `\`, inclusive codificados em URL) ou caracteres de controle, listagens vazias e filtros `--tables` / `table_filter` que não correspondam a nenhuma partição disponível na origem (decisão adotada para evitar execuções silenciosas com 0 partições por erro de digitação ou espelho incompleto).
+- **Download e arquivos ZIP:** payloads sem assinatura binária `PK` (ou páginas HTML/XML de manutenção), arquivos ZIP acima de 5 GiB, vazios, com mais de um membro interno, membro com caminho/`..`/absoluto, membro criptografado, tamanho descomprimido declarado acima de 16 GiB, razão de compressão acima de 100:1 ou espaço livre em disco menor que o tamanho declarado antes da extração.
+- **Destinos locais e links simbólicos:** links simbólicos em qualquer alvo de escrita (`.part`, `.zip`, `.csv.tmp`, `.csv`, `.parquet`, `pipeline_checkpoint.json`/`.tmp`, `catalog.json`/`.tmp` e `cnpj.duckdb`/`.wal`/`.tmp`) são recusados sem seguir nem remover o alvo; diretórios `<banco>.tmp` que já existiam antes do `DuckDbSink` nunca são apagados.
+- **Checkpoint e Parquet concluídos:** `pipeline_checkpoint.json` com JSON corrompido, entradas fora do formato de objeto, estágio desconhecido, tipos inválidos ou `parquet_path` fora do diretório de saída (com mensagem indicando como corrigir ou remover o arquivo para reprocessar), além de partições marcadas como concluídas cujo Parquet esteja ausente, truncado (`PAR1`, rodapé Thrift e limites de `row_groups`) ou com esquema colunar incompatível com a tabela.
 
 ---
 

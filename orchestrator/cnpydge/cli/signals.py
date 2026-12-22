@@ -27,7 +27,11 @@ def cleanup_temporary_artifacts(directories: Sequence[Path]) -> list[Path]:
         if not directory.is_dir():
             continue
         for candidate in directory.iterdir():
-            if candidate.is_file() and candidate.suffix in _TEMP_SUFFIXES:
+            if (
+                not candidate.is_symlink()
+                and candidate.is_file()
+                and candidate.suffix in _TEMP_SUFFIXES
+            ):
                 candidate.unlink(missing_ok=True)
                 removed.append(candidate)
     return removed

@@ -250,9 +250,19 @@ def write_catalog_manifest(
         Caminho resolvido do arquivo `catalog.json` gravado.
     """
     target_path = Path(catalog_path)
-    target_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = target_path.with_suffix(".tmp")
+    for candidate in (target_path, tmp_path):
+        if candidate.is_symlink():
+            raise ValueError(
+                f"Destino do catálogo recusado por ser link simbólico: '{candidate}'."
+            )
+    target_path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(manifest.to_dict(), indent=2, ensure_ascii=False)
     tmp_path.write_text(f"{payload}\n", encoding="utf-8")
+    for candidate in (target_path, tmp_path):
+        if candidate.is_symlink():
+            raise ValueError(
+                f"Destino do catálogo recusado por ser link simbólico: '{candidate}'."
+            )
     tmp_path.replace(target_path)
     return target_path

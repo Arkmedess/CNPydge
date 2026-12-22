@@ -112,7 +112,8 @@ def _stream_member_bounded(
                     )
                 target.write(chunk)
     except BaseException:
-        temp_csv_path.unlink(missing_ok=True)
+        if not temp_csv_path.is_symlink():
+            temp_csv_path.unlink(missing_ok=True)
         raise
 
 
@@ -153,6 +154,11 @@ class StandardZipArchiveExtractor:
 
         target_csv_path = dest_dir / f"{zip_path.stem}.csv"
         temp_csv_path = dest_dir / f"{zip_path.stem}.csv.tmp"
+        for candidate in (target_csv_path, temp_csv_path):
+            if candidate.is_symlink():
+                raise ValueError(
+                    f"Destino de extração recusado por ser link simbólico: '{candidate}'."
+                )
 
         with zipfile.ZipFile(zip_path, "r") as zf:
             info = _validate_zip_member(zip_path.name, zf.infolist())
@@ -166,6 +172,11 @@ class StandardZipArchiveExtractor:
             )
             _stream_member_bounded(zf, info, temp_csv_path, zip_path.name)
 
+        for candidate in (target_csv_path, temp_csv_path):
+            if candidate.is_symlink():
+                raise ValueError(
+                    f"Destino de extração recusado por ser link simbólico: '{candidate}'."
+                )
         temp_csv_path.replace(target_csv_path)
         LOGGER.info(
             "Extração atômica concluída com sucesso: '%s' (%d bytes)",

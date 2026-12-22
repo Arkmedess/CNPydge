@@ -99,6 +99,10 @@ def to_parquet(
             f"Tabela '{table_name}' não suportada. Opções válidas: {sorted(VALID_KINDS)}"
         )
 
+    if dst_path.is_symlink():
+        raise ValueError(
+            f"Destino Parquet recusado por ser link simbólico: '{dst_path}'."
+        )
     dst_path.parent.mkdir(parents=True, exist_ok=True)
     src_bytes: int = src_path.stat().st_size
     LOGGER.info(

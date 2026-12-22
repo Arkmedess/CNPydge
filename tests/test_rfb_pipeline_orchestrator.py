@@ -476,3 +476,28 @@ def test_pipeline_structured_json_logs_cover_all_stages_and_summary_without_secr
         assert stage_stats["bytes"] > 0
         assert isinstance(stage_stats["rows"], int)
         assert isinstance(stage_stats["rows_per_second"], (int, float))
+
+
+def test_orchestrator_fails_on_zero_partitions_without_side_effects(
+    tmp_path: Path,
+) -> None:
+    """Falha sem criar catalog.json nem cnpj.duckdb quando a descoberta retorna 0 partições."""
+    from cnpydge.sinks import DuckDbSink
+
+    output_dir = tmp_path / "out_empty"
+    empty_provider = MagicMock()
+    empty_provider.discover_partitions.return_value = []
+
+    orchestrator = RfbPipelineOrchestrator(
+        output_directory=output_dir,
+        working_directory=tmp_path / "work",
+        discovery_provider=empty_provider,
+        sink=DuckDbSink(),
+    )
+
+    with pytest.raises(ValueError, match="partição|vazia"):
+        orchestrator.run_pipeline()
+
+    assert not (output_dir / "catalog.json").exists()
+    assert not (output_dir / "cnpj.duckdb").exists()
+    assert not (output_dir / "pipeline_checkpoint.json").exists()

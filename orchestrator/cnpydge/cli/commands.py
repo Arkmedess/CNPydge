@@ -498,11 +498,21 @@ def catalog_command(
 
     if parsed_tables is not None:
         allowed = {name.lower() for name in parsed_tables}
+        available = sorted(
+            {item.table_kind for item in discovered if item.table_kind is not None}
+        )
         discovered = [
             item
             for item in discovered
             if item.table_kind is not None and item.table_kind in allowed
         ]
+        if not discovered:
+            emit_error(
+                f"Nenhum arquivo remoto corresponde ao filtro de tabelas {parsed_tables}. "
+                f"Tabelas disponíveis na origem: {available}.",
+                no_color=state.no_color,
+            )
+            raise typer.Exit(code=1)
 
     if state.output_format == CliFormat.JSON:
         emit_json(

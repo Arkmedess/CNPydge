@@ -18,7 +18,16 @@ def _recording_client(seen: list[str | None]) -> httpx.Client:
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.headers.get("Authorization"))
         if request.method == "PROPFIND":
-            return httpx.Response(207, text='<d:multistatus xmlns:d="DAV:"/>')
+            return httpx.Response(
+                207,
+                text=(
+                    '<d:multistatus xmlns:d="DAV:">'
+                    "<d:response><d:href>/public.php/webdav/Cnaes.zip</d:href>"
+                    "<d:propstat><d:prop><d:getcontentlength>10</d:getcontentlength>"
+                    "<d:resourcetype/></d:prop></d:propstat></d:response>"
+                    "</d:multistatus>"
+                ),
+            )
         return httpx.Response(200, content=b"PK\x03\x04dados")
 
     return httpx.Client(transport=httpx.MockTransport(handler))

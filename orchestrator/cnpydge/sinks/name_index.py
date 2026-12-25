@@ -3,9 +3,22 @@
 from typing import Final
 
 NAME_INDEX_TABLE: Final = "indice_nomes"
-NAME_SOURCES: Final[dict[str, str]] = {
-    "empresas": "razao_social",
-    "estabelecimentos": "nome_fantasia",
+# Colunas exigidas de cada tabela que alimenta o índice.
+NAME_SOURCES: Final[dict[str, tuple[str, ...]]] = {
+    "empresas": ("cnpj_basico", "razao_social"),
+    "estabelecimentos": ("cnpj_basico", "cnpj_ordem", "nome_fantasia"),
+}
+# Nomes de cada tabela; `cnpj_ordem` vazio marca a razão social. Filiais com o mesmo nome
+# fantasia viram uma só linha.
+_NAMES_SQL: Final[dict[str, str]] = {
+    "empresas": (
+        "SELECT cnpj_basico, '' AS cnpj_ordem, razao_social AS nome "
+        "FROM empresas WHERE razao_social <> ''"
+    ),
+    "estabelecimentos": (
+        "SELECT cnpj_basico, min(cnpj_ordem) AS cnpj_ordem, nome_fantasia AS nome "
+        "FROM estabelecimentos WHERE nome_fantasia <> '' GROUP BY cnpj_basico, nome_fantasia"
+    ),
 }
 # Palavras presentes em milhões de nomes: ocupam espaço e não ajudam a distinguir empresas.
 _IGNORED_WORDS: Final = (
@@ -39,19 +52,10 @@ def name_words_sql(expression: str) -> str:
 
 
 def create_name_index_sql(tables: list[str]) -> str:
-    """Comando que cria o índice, ordenado por palavra, a partir das tabelas informadas.
-
-    A mesma palavra pode se repetir para um CNPJ: eliminar isso em toda a base não cabe no
-    limite de memória, e a busca já ignora repetições. Só os nomes fantasia, iguais em
-    milhões de filiais, são reduzidos antes.
-    """
-    sources = " UNION ALL ".join(
-        f"SELECT unnest(list_distinct({name_words_sql(NAME_SOURCES[table])})) AS palavra, "
-        f"cnpj_basico FROM (SELECT {'DISTINCT ' if table == 'estabelecimentos' else ''}"
-        f"cnpj_basico, {NAME_SOURCES[table]} FROM {table} WHERE {NAME_SOURCES[table]} <> '')"
-        for table in tables
-    )
+    """Comando que cria o índice, ordenado por palavra, a partir das tabelas informadas."""
+    names = " UNION ALL ".join(_NAMES_SQL[table] for table in tables)
     return (
-        f"CREATE TABLE {NAME_INDEX_TABLE} AS SELECT palavra, cnpj_basico "
-        f"FROM ({sources}) ORDER BY palavra, cnpj_basico"
+        f"CREATE TABLE {NAME_INDEX_TABLE} AS "
+        f"SELECT unnest(list_distinct({name_words_sql('nome')})) AS palavra, "
+        f"cnpj_basico, cnpj_ordem FROM ({names}) ORDER BY palavra, cnpj_basico"
     )

@@ -37,14 +37,18 @@ def open_readonly(
     )
 
 
-def search_by_name(conn: Any, text: str, *, limit: int = 50) -> list[tuple[str, str]]:
-    """Busca empresas cujos nomes (razão social ou fantasia) contêm todas as palavras do texto.
+def search_by_name(
+    conn: Any, text: str, *, limit: int = 50
+) -> list[tuple[str, str, str]]:
+    """Busca empresas com um nome (razão social ou fantasia) que contém todas as palavras.
 
     Ignora acentos, maiúsculas, números soltos e palavras muito comuns, como LTDA. A última
     palavra vale também como começo de palavra: "PADAR" encontra "PADARIA".
 
     Returns:
-        Pares (cnpj_basico, razao_social) em ordem de CNPJ, no máximo `limit`.
+        Até `limit` trios (cnpj_basico, cnpj_ordem, razao_social), uma linha por empresa.
+        `cnpj_ordem` vazio indica que a razão social combinou, e esses vêm primeiro; senão,
+        é o estabelecimento cujo nome fantasia combinou.
     """
     if limit < 1:
         raise ValueError("limit deve ser maior ou igual a 1.")
@@ -54,22 +58,24 @@ def search_by_name(conn: Any, text: str, *, limit: int = 50) -> list[tuple[str, 
     if not words:
         return []
     *whole, prefix = words
-    exact = f"SELECT cnpj_basico FROM {NAME_INDEX_TABLE} WHERE palavra = ?"
-    starts = (
-        f"SELECT cnpj_basico FROM {NAME_INDEX_TABLE} WHERE palavra >= ? AND palavra < ?"
-    )
+    exact = f"SELECT cnpj_basico, cnpj_ordem FROM {NAME_INDEX_TABLE} WHERE palavra = ?"
+    starts = f"SELECT cnpj_basico, cnpj_ordem FROM {NAME_INDEX_TABLE} WHERE palavra >= ? AND palavra < ?"
     matches = " INTERSECT ".join([starts, *[exact] * len(whole)])
     # As palavras do índice só têm 0-9 e A-Z, então "[" vem logo depois de todas elas.
     found = conn.execute(
-        f"SELECT DISTINCT cnpj_basico FROM ({matches}) ORDER BY cnpj_basico LIMIT ?",
+        f"SELECT cnpj_basico, min(cnpj_ordem) AS ordem FROM ({matches}) "
+        "GROUP BY cnpj_basico ORDER BY ordem, cnpj_basico LIMIT ?",
         [prefix, f"{prefix}[", *whole, limit],
     ).fetchall()
     if not found:
         return []
     # Lista literal, e não subconsulta: só assim o DuckDB pula os blocos sem esses CNPJs.
     placeholders = ", ".join("?" * len(found))
-    return conn.execute(
-        "SELECT cnpj_basico, max(razao_social) FROM empresas "
-        f"WHERE cnpj_basico IN ({placeholders}) GROUP BY cnpj_basico ORDER BY cnpj_basico",
-        [row[0] for row in found],
-    ).fetchall()
+    company_names = dict(
+        conn.execute(
+            "SELECT cnpj_basico, max(razao_social) FROM empresas "
+            f"WHERE cnpj_basico IN ({placeholders}) GROUP BY cnpj_basico",
+            [cnpj for cnpj, _ in found],
+        ).fetchall()
+    )
+    return [(cnpj, branch, company_names.get(cnpj, "")) for cnpj, branch in found]

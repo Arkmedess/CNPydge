@@ -39,14 +39,19 @@ def name_words_sql(expression: str) -> str:
 
 
 def create_name_index_sql(tables: list[str]) -> str:
-    """Comando que cria o índice, ordenado por palavra, a partir das tabelas informadas."""
+    """Comando que cria o índice, ordenado por palavra, a partir das tabelas informadas.
+
+    A mesma palavra pode se repetir para um CNPJ: eliminar isso em toda a base não cabe no
+    limite de memória, e a busca já ignora repetições. Só os nomes fantasia, iguais em
+    milhões de filiais, são reduzidos antes.
+    """
     sources = " UNION ALL ".join(
-        f"SELECT unnest(list_distinct({name_words_sql(NAME_SOURCES[table])})) AS palavra, cnpj_basico "
-        f"FROM (SELECT DISTINCT cnpj_basico, {NAME_SOURCES[table]} FROM {table} "
-        f"WHERE {NAME_SOURCES[table]} <> '')"
+        f"SELECT unnest(list_distinct({name_words_sql(NAME_SOURCES[table])})) AS palavra, "
+        f"cnpj_basico FROM (SELECT {'DISTINCT ' if table == 'estabelecimentos' else ''}"
+        f"cnpj_basico, {NAME_SOURCES[table]} FROM {table} WHERE {NAME_SOURCES[table]} <> '')"
         for table in tables
     )
     return (
-        f"CREATE TABLE {NAME_INDEX_TABLE} AS SELECT DISTINCT palavra, cnpj_basico "
+        f"CREATE TABLE {NAME_INDEX_TABLE} AS SELECT palavra, cnpj_basico "
         f"FROM ({sources}) ORDER BY palavra, cnpj_basico"
     )

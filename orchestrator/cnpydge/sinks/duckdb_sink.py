@@ -477,6 +477,8 @@ class DuckDbSink(DataSink):
         if not tables:
             return
         start = time.perf_counter()
+        # Sem isto a base nacional estoura o limite de memória; o ORDER BY continua valendo.
+        conn.execute("SET preserve_insertion_order = false")
         conn.execute(create_name_index_sql(tables))
         LOGGER.info(
             "Tabela '%s' criada em %.3fs.",

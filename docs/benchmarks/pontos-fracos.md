@@ -45,7 +45,7 @@ Medição com **500.000 linhas por tabela** (`--warmup 1 --runs 3 --work-dir tar
 
 ---
 
-### 1.3 `DuckDbSink` (`Mode.PHYSICAL_TABLES`) e consultas de CRM (`benchmarks/run_duckdb_crm_bench.py`)
+### 1.3 `DuckDbSink` (`Mode.PHYSICAL_TABLES`) e consultas (`benchmarks/run_duckdb_query_bench.py`)
 
 Medição com **4.000.000 de linhas** de `estabelecimentos` em **4 partições** com `cnpj_basico` embaralhado (`--runs 2 --work-dir target`, um subprocesso isolado por repetição para medir `VmHWM`):
 
@@ -61,7 +61,7 @@ Medição com **4.000.000 de linhas** de `estabelecimentos` em **4 partições**
 
 Em escala maior (**11M linhas**, referência anterior da mesma família de dados), a carga ordenada com `memory_limit=800MB` levou `37s`, RSS `1,05 GB`, banco `265 MB` e busca por `cnpj_basico` em `4 ms` (contra `10s`, `283 MB` e busca em `30 ms` sem ordenação; sem `memory_limit`, a ordenação ultrapassou `3,5 GB` de RAM).
 
-**Limitação residual nas consultas analíticas de CRM:**
+**Limitação residual nas consultas analíticas:**
 - A ordenação física por `cnpj_basico` permite ao DuckDB descartar quase todos os *row groups* via estatísticas `min/max` (*zone maps*) em buscas por CNPJ, mas filtros por `uf`, `cnae_fiscal_principal` e `municipio` continuam varrendo *row groups* espalhados pelo arquivo — aceitável em 4M–11M linhas (`1–3 ms`), porém com crescimento linear quando escalado para ~60M linhas e múltiplos filtros combinados.
 
 ---
@@ -79,12 +79,26 @@ Máquina de 16 núcleos, partições `Empresas0` (31.022.734 linhas) e `Estabele
 
 O limite de `5GB` vale só para o DuckDB: o processo chega a cerca de 5,4 GB.
 
+### 1.5 Base nacional completa (2026-12, 37 arquivos)
+
+Rodada inteira com `scripts/run_monthly.py`, download em uma conexão e limite de `5GB`: 33 min 35 s, sem erros.
+
+| Etapa | Medida |
+| :--- | ---: |
+| Download (7,92 GB) | 24 min 27 s, 5,2 a 5,7 MB/s por conexão |
+| Ordenação de `estabelecimentos` (74,8 milhões) | 261 s |
+| Ordenação de `empresas` (71,5 milhões) | 37 s |
+| Pico de memória do processo | 5,4 GB |
+| Pico de disco / tamanho final | 36 GB / 19 GB (banco: 10,4 GB) |
+
+A origem limita cada conexão: 4 conexões somaram 18 MB/s. Pedidos demais em pouco tempo são bloqueados por minutos, com uma página HTML e código 200.
+
 ---
 
 ## 2. O Que NÃO Foi Medido
 
-1. **Mês completo da Receita:** tempo total de download e espaço em disco dos 37 arquivos.
-2. **As 10 partições de `Estabelecimentos` e de `Empresas` juntas:** se a ordenação de cada tabela inteira cabe no limite de `5GB` e quanto disco temporário exige.
+1. **Rodada mensal completa com o download em 4 conexões**, incluindo se a origem a bloqueia.
+2. **Servidor pequeno:** as consultas foram medidas em uma máquina de 16 núcleos.
 3. **Cache frio do sistema operacional (`drop_caches`):** as medições rodaram sem limpar o *page cache* do kernel Linux (operação que exige privilégio `root`), portanto leituras logo após a geração dos Parquets se beneficiam de páginas quentes em RAM.
 4. **Consultas com `JOIN` entre tabelas (`estabelecimentos JOIN empresas JOIN socios JOIN simples`) e concorrência:** não foram medidas junções multi-tabela nem leituras concorrentes de múltiplos clientes analíticos sobre o mesmo `.duckdb`.
 5. **Outros sistemas de arquivos e plataformas:** não foram medidos discos magnéticos (HDD), volumes em rede (NFS/SMB), containers com I/O limitado ou Windows/macOS.
@@ -101,9 +115,9 @@ O limite de `5GB` vale só para o DuckDB: o processo chega a cerca de 5,4 GB.
 2. **Descompressão ZIP em streaming direto no motor Rust (eliminação do CSV intermediário em disco):**
    - *Onde:* `engine/` (leitura DEFLATE em streaming para os parsers existentes) + `RfbPipelineOrchestrator`.
    - *Ganho esperado:* elimina a etapa `extraction` em Python (`8,9%` do tempo local, maior em ZIPs reais de vários GB) e corta pela raiz a escrita e releitura de centenas de MB/GB de `.csv` temporários em disco.
-3. **Tabela/projeção auxiliar estreita ordenada por `(uf, cnae_fiscal_principal, municipio)` para CRM (opcional):**
+3. **Tabela/projeção auxiliar estreita ordenada por `(uf, cnae_fiscal_principal, municipio)` (opcional):**
    - *Onde:* modo ou opção dedicada no `DuckDbSink` ao materializar `estabelecimentos`.
-   - *Ganho esperado:* permite poda por *zone maps* também nas consultas de segmentação geográfica/setorial de CRM em bases de 60M linhas, copiando apenas as 6–7 colunas de filtro em vez de duplicar as 30 colunas da tabela principal.
+   - *Ganho esperado:* permite poda por *zone maps* também nas consultas de segmentação geográfica/setorial em bases de 60M linhas, copiando apenas as 6–7 colunas de filtro em vez de duplicar as 30 colunas da tabela principal.
 4. **Paralelismo por blocos de linhas no motor Rust para tabelas largas (`estabelecimentos`):**
    - *Onde:* `engine/src/converter.rs` e `engine/src/estabelecimento.rs`.
    - *Ganho esperado:* dividir fatias do buffer de entrada alinhadas em `\n` entre threads antes da escrita dos *row groups* Parquet reduz os `29,2%` gastos na conversão de tabelas de 30 colunas em CPUs multi-core.

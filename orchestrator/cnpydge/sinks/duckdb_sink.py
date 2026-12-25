@@ -14,6 +14,11 @@ from typing import Any
 
 from cnpydge.logging import get_logger
 from cnpydge.sinks.base_sink import DataSink
+from cnpydge.sinks.name_index import (
+    NAME_INDEX_TABLE,
+    NAME_SOURCES,
+    create_name_index_sql,
+)
 
 LOGGER = get_logger("cnpydge.sinks.duckdb")
 
@@ -310,6 +315,7 @@ class DuckDbSink(DataSink):
                     if self._mode == Mode.PHYSICAL_TABLES:
                         self._materialize_physical_tables(conn)
                     self._refresh_active_establishments(conn)
+                    self._refresh_name_index(conn)
                     conn.execute("COMMIT")
                 elapsed = max(time.perf_counter() - start, 1e-9)
                 total_rows = sum(self._table_rows.values())
@@ -447,6 +453,35 @@ class DuckDbSink(DataSink):
         )
         LOGGER.info(
             "Tabela '%s' criada em %.3fs.", _ACTIVE_TABLE, time.perf_counter() - start
+        )
+
+    def _refresh_name_index(self, conn: Any) -> None:
+        """Recria o índice de nomes sempre que uma das tabelas que o alimentam for recarregada."""
+        if self._ingested_tables.isdisjoint(NAME_SOURCES):
+            return
+        conn.execute(f"DROP TABLE IF EXISTS {NAME_INDEX_TABLE}")
+        if self._mode != Mode.PHYSICAL_TABLES:
+            return
+        available = {
+            (row[0], row[1])
+            for row in conn.execute(
+                "SELECT table_name, column_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema()"
+            ).fetchall()
+        }
+        tables = [
+            table
+            for table, column in NAME_SOURCES.items()
+            if {(table, column), (table, "cnpj_basico")} <= available
+        ]
+        if not tables:
+            return
+        start = time.perf_counter()
+        conn.execute(create_name_index_sql(tables))
+        LOGGER.info(
+            "Tabela '%s' criada em %.3fs.",
+            NAME_INDEX_TABLE,
+            time.perf_counter() - start,
         )
 
     def _cleanup_failed_init(

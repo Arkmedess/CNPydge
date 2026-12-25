@@ -53,7 +53,7 @@ def _populate_synthetic_workspace(root: Path, temp_dir: Path) -> dict[str, Path]
     pkg_pycache = root / "orchestrator" / "cnpydge" / "__pycache__" / "api.pyc"
     coverage_main = root / ".coverage"
     coverage_shard = root / ".coverage.worker1"
-    target_bench = root / "target" / "cnpydge_crm_bench_01" / "bench.duckdb"
+    target_bench = root / "target" / "cnpydge_query_bench_01" / "bench.duckdb"
     target_tmp_bench = root / "target" / "tmp" / "cnpydge_bench_02" / "part.parquet"
     sys_tmp_bench = temp_dir / "cnpydge_bench_03" / "estabelecimentos.csv"
 
@@ -142,7 +142,7 @@ def test_clean_artifacts_apply_removes_caches_and_preserves_user_and_cargo_files
     assert not (workspace / "orchestrator" / "cnpydge" / "__pycache__").exists()
     assert not (workspace / ".coverage").exists()
     assert not (workspace / ".coverage.worker1").exists()
-    assert not (workspace / "target" / "cnpydge_crm_bench_01").exists()
+    assert not (workspace / "target" / "cnpydge_query_bench_01").exists()
     assert not (workspace / "target" / "tmp" / "cnpydge_bench_02").exists()
     assert not (fake_tmp / "cnpydge_bench_03").exists()
 

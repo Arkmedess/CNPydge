@@ -259,7 +259,7 @@ print(df_filtrado.head(5))
 
 ---
 
-## Base Mensal e Consultas do CRM
+## Base Mensal e Consultas
 
 ```bash
 uv sync
@@ -289,7 +289,7 @@ CNPydge/
 │   │   ├── logging.py   # Logging estruturado, formato RFC 3339 e sanitização de credenciais
 │   │   └── __main__.py  # Despachador canônico de terminal e contêiner
 │   └── README.md        # Documentação da camada de orquestração
-├── benchmarks/          # Benchmarks efêmeros do motor Rust e do DuckDbSink/CRM
+├── benchmarks/          # Benchmarks efêmeros do motor Rust e do DuckDbSink e consultas
 ├── docs/                # Documentação técnica de arquitetura, benchmarks e governança
 │   ├── adr/             # Registros de Decisão Arquitetural (ADRs 0001 a 0007)
 │   ├── architecture/    # Visão geral de arquitetura, fluxo de dados e esquemas
@@ -340,10 +340,10 @@ uv run ruff check .
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 
-# Ensaios de desempenho do motor nativo, conversão de baixo disco e DuckDbSink/CRM
+# Ensaios de desempenho do motor nativo, conversão de baixo disco e DuckDbSink e consultas
 cargo bench
 uv run python benchmarks/run_low_storage_bench.py --rows 100000
-uv run python benchmarks/run_duckdb_crm_bench.py --rows 100000 --partitions 4
+uv run python benchmarks/run_duckdb_query_bench.py --rows 100000 --partitions 4
 
 # Inspeção (dry-run) de caches e temporários pós-teste/benchmark
 uv run python scripts/clean_artifacts.py

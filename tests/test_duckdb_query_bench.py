@@ -1,4 +1,4 @@
-"""Testes do benchmark versionado do DuckDbSink e consultas de CRM."""
+"""Testes do benchmark versionado do DuckDbSink e consultas."""
 
 from __future__ import annotations
 
@@ -13,19 +13,19 @@ import duckdb
 import pytest
 
 BENCH_SCRIPT = (
-    Path(__file__).resolve().parent.parent / "benchmarks" / "run_duckdb_crm_bench.py"
+    Path(__file__).resolve().parent.parent / "benchmarks" / "run_duckdb_query_bench.py"
 )
 
 
-def _load_crm_bench_module() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("duckdb_crm_bench", BENCH_SCRIPT)
+def _load_query_bench_module() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("duckdb_query_bench", BENCH_SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def test_duckdb_crm_bench_cli_json_and_cleanup(tmp_path: Path) -> None:
+def test_duckdb_query_bench_cli_json_and_cleanup(tmp_path: Path) -> None:
     """Executa o benchmark via CLI em JSON, mede carga/RSS/banco/4 queries e limpa o disco."""
     completed = subprocess.run(
         [
@@ -79,11 +79,11 @@ def test_duckdb_crm_bench_cli_json_and_cleanup(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-def test_duckdb_crm_bench_shuffled_cnpjs_and_uses_duckdb_sink(
+def test_duckdb_query_bench_shuffled_cnpjs_and_uses_duckdb_sink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Garante que os CNPJs sintéticos saem embaralhados e a carga delega ao DuckDbSink."""
-    bench = _load_crm_bench_module()
+    bench = _load_query_bench_module()
 
     part_files = bench.generate_synthetic_partitions(
         work_dir=tmp_path,
@@ -138,18 +138,18 @@ def test_duckdb_crm_bench_shuffled_cnpjs_and_uses_duckdb_sink(
     assert not any(tmp_path.glob("*.duckdb"))
 
 
-def test_duckdb_crm_bench_cleans_up_on_error_and_ctrl_c(
+def test_duckdb_query_bench_cleans_up_on_error_and_ctrl_c(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Apaga todos os arquivos criados mesmo quando ocorre falha ou KeyboardInterrupt (Ctrl+C)."""
-    bench = _load_crm_bench_module()
+    bench = _load_query_bench_module()
 
     def _boom(*_args: object, **_kwargs: object) -> dict[str, object]:
         raise RuntimeError("falha simulada no worker")
 
     monkeypatch.setattr(bench, "_run_worker_subprocess", _boom)
     with pytest.raises(RuntimeError, match="falha simulada no worker"):
-        bench.run_crm_benchmark(
+        bench.run_query_benchmark(
             rows=100,
             partitions=2,
             runs=1,
@@ -178,7 +178,7 @@ def test_duckdb_crm_bench_cleans_up_on_error_and_ctrl_c(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_duckdb_crm_bench_rejects_invalid_cli_args(tmp_path: Path) -> None:
+def test_duckdb_query_bench_rejects_invalid_cli_args(tmp_path: Path) -> None:
     """Retorna código 2 em argumentos inválidos sem deixar resíduos."""
     completed = subprocess.run(
         [

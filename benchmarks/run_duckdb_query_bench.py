@@ -1,4 +1,4 @@
-"""Benchmark efêmero do DuckDbSink e consultas analíticas/pontuais de CRM."""
+"""Benchmark efêmero do DuckDbSink e consultas analíticas e pontuais."""
 
 from __future__ import annotations
 
@@ -188,8 +188,8 @@ def _build_sink(mode: Mode, memory_limit: str | None) -> DuckDbSink:
     return DuckDbSink(mode=mode, memory_limit=normalized)  # type: ignore[call-arg]
 
 
-def _build_crm_queries(total_rows: int) -> dict[str, list[str]]:
-    """Monta os 4 grupos de consultas representativas de CRM para `estabelecimentos`."""
+def _build_queries(total_rows: int) -> dict[str, list[str]]:
+    """Monta os 4 grupos de consultas representativas para `estabelecimentos`."""
     rnd = random.Random(1)
     sample_ufs = UFS[:_QUERY_SAMPLES]
     return {
@@ -219,7 +219,7 @@ def _measure_queries_ms(db_path: Path, total_rows: int) -> dict[str, float]:
     """Abre o banco em modo somente leitura e calcula a latência mediana (ms) de cada consulta."""
     import duckdb
 
-    queries = _build_crm_queries(total_rows)
+    queries = _build_queries(total_rows)
     medians_ms: dict[str, float] = {}
     with duckdb.connect(str(db_path), read_only=True) as conn:
         for name, sql_list in queries.items():
@@ -250,8 +250,8 @@ def measure_single_run(
     memory_limit: str | None,
     mode: Mode = Mode.PHYSICAL_TABLES,
 ) -> dict[str, Any]:
-    """Executa uma carga completa pelo DuckDbSink seguida das consultas de CRM e apaga o banco."""
-    db_path = work_dir / "bench_crm.duckdb"
+    """Executa uma carga completa pelo DuckDbSink seguida das consultas e apaga o banco."""
+    db_path = work_dir / "bench_query.duckdb"
     _cleanup_db_artifacts(work_dir, db_path)
     sink = _build_sink(mode=mode, memory_limit=memory_limit)
 
@@ -381,7 +381,7 @@ def _aggregate_measurements(measurements: list[dict[str, Any]]) -> dict[str, Any
     }
 
 
-def run_crm_benchmark(
+def run_query_benchmark(
     rows: int,
     partitions: int,
     runs: int,
@@ -390,7 +390,7 @@ def run_crm_benchmark(
     mode: Mode = Mode.PHYSICAL_TABLES,
 ) -> dict[str, Any]:
     """Gera dados sintéticos, executa `runs` processos isolados e remove todos os artefatos."""
-    work_dir = Path(tempfile.mkdtemp(prefix="cnpydge_crm_bench_", dir=work_root))
+    work_dir = Path(tempfile.mkdtemp(prefix="cnpydge_query_bench_", dir=work_root))
     try:
         with _sigterm_as_keyboard_interrupt():
             part_entries = generate_synthetic_partitions(
@@ -474,7 +474,7 @@ def _format_human_report(summary: dict[str, Any]) -> str:
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Benchmark efêmero do DuckDbSink e consultas de CRM sobre estabelecimentos."
+        description="Benchmark efêmero do DuckDbSink e consultas sobre estabelecimentos."
     )
     parser.add_argument(
         "--rows",
@@ -547,7 +547,7 @@ def _run_worker_entry(manifest_path: Path, memory_limit: str | None, mode: Mode)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Ponto de entrada CLI do benchmark do DuckDbSink para CRM."""
+    """Ponto de entrada CLI do benchmark do DuckDbSink."""
     args = _parse_args(argv)
     mode = Mode(args.mode)
 
@@ -578,7 +578,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
 
-        summary = run_crm_benchmark(
+        summary = run_query_benchmark(
             rows=args.rows,
             partitions=args.partitions,
             runs=args.runs,

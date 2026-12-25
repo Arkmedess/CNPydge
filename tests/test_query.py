@@ -1,4 +1,4 @@
-"""Tabela enxuta de empresas ativas e abertura somente leitura para consultas do CRM."""
+"""Tabela enxuta de empresas ativas e abertura somente leitura."""
 
 from pathlib import Path
 
@@ -6,7 +6,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from cnpydge.query import open_readonly
+from cnpydge.query import open_readonly, search_by_name
 from cnpydge.sinks import DuckDbSink, Mode
 
 
@@ -110,3 +110,78 @@ def test_conexao_de_consulta_nao_cria_banco_ausente(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         open_readonly(tmp_path / "nao_existe.duckdb")
     assert not (tmp_path / "nao_existe.duckdb").exists()
+
+
+def _load_names(
+    base: Path, empresas: list[tuple[str, str]], fantasias: list[tuple[str, str]]
+) -> Path:
+    base.mkdir(exist_ok=True)
+    sink = DuckDbSink(mode=Mode.PHYSICAL_TABLES)
+    sink.initialize(base)
+    for table, column, rows in (
+        ("empresas", "razao_social", empresas),
+        ("estabelecimentos", "nome_fantasia", fantasias),
+    ):
+        if rows:
+            parquet = base / f"{table}0.parquet"
+            columns = {
+                "cnpj_basico": [r[0] for r in rows],
+                column: [r[1] for r in rows],
+            }
+            pq.write_table(pa.table(columns), parquet)
+            sink.consume_partition(table, parquet, len(rows))
+    sink.finalize(None)
+    return base / "cnpj.duckdb"
+
+
+EMPRESAS = [
+    ("00000001", "PADARIA SÃO JORGE LTDA"),
+    ("00000002", "MERCADO JORGE & FILHOS ME"),
+    ("00000003", "JORGE DA SILVA 12345678901"),
+    ("00000003", ""),
+    ("00000004", "HOLDING XYZ SA"),
+]
+FANTASIAS = [("00000004", "Padaria do Zé"), ("00000004", "Padaria do Zé")]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("padaria", ["00000001", "00000004"]),
+        ("  jorge PADARIA ", ["00000001"]),
+        ("sao jorge", ["00000001"]),
+        ("PADAR", ["00000001", "00000004"]),
+        ("padar jorge", []),
+        ("jorge", ["00000001", "00000002", "00000003"]),
+        ("zé padaria ltda", ["00000004"]),
+        ("12345678901", []),
+        ("de ltda", []),
+        ("", []),
+        ("'; DROP TABLE empresas; --", []),
+    ],
+)
+def test_busca_por_nome(tmp_path: Path, text: str, expected: list[str]) -> None:
+    with open_readonly(_load_names(tmp_path, EMPRESAS, FANTASIAS)) as conn:
+        assert [row[0] for row in search_by_name(conn, text)] == expected
+
+
+def test_busca_por_nome_respeita_limite_e_devolve_razao_social(tmp_path: Path) -> None:
+    with open_readonly(_load_names(tmp_path, EMPRESAS, FANTASIAS)) as conn:
+        assert search_by_name(conn, "padaria", limit=1) == [
+            ("00000001", "PADARIA SÃO JORGE LTDA")
+        ]
+        with pytest.raises(ValueError, match="limit"):
+            search_by_name(conn, "padaria", limit=0)
+
+
+def test_indice_acompanha_recarga_parcial_e_some_no_modo_views(tmp_path: Path) -> None:
+    db = _load_names(tmp_path, EMPRESAS, FANTASIAS)
+    _load_names(tmp_path, [("00000009", "NOVA EMPRESA")], [])
+    with open_readonly(db) as conn:
+        assert search_by_name(conn, "jorge") == []
+        assert search_by_name(conn, "nova") == [("00000009", "NOVA EMPRESA")]
+        words = conn.execute("SELECT palavra FROM indice_nomes").fetchall()
+    assert ("PADARIA",) in words
+
+    _load(tmp_path, [2], mode=Mode.EXTERNAL_VIEWS)
+    assert "indice_nomes" not in _tables(db)

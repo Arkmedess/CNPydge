@@ -5,13 +5,14 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import cnpydge
 from cnpydge.catalog import build_catalog_manifest, write_catalog_manifest
 from cnpydge.logging import get_logger
-from cnpydge.network import WebDavCrawler, download_file
+from cnpydge.network import RetryPolicy, WebDavCrawler, download_file
 from cnpydge.network.downloader import download_file as _canonical_download_file
+from cnpydge.network.parallel_download import ConnectionBudget
 from cnpydge.network.rfb_source import RFB_WEBDAV_URL
 from cnpydge.pipeline.checkpoint_manifest_store import JsonCheckpointManifestStore
 from cnpydge.pipeline.disk_cleanup_policy import create_disk_cleanup_policy
@@ -90,10 +91,29 @@ class _SinkLoadItem:
     row_count: int
 
 
-def _default_pipeline_downloader(url: str, destination: Path) -> Path:
+# A origem limita a velocidade de cada conexão, mas bloqueia por minutos quem faz pedidos demais.
+DOWNLOAD_CONNECTIONS: Final = 4
+DOWNLOAD_RETRY_POLICY: Final = RetryPolicy(
+    max_attempts=8, base_delay_seconds=2.0, max_delay_seconds=120.0
+)
+
+
+def _default_pipeline_downloader(
+    url: str,
+    destination: Path,
+    expected_size: int | None = None,
+    budget: ConnectionBudget | None = None,
+) -> Path:
     """Baixa partição da esteira exigindo assinatura binária ZIP válida."""
     if download_file is _canonical_download_file:
-        return download_file(url, destination, verify_zip_signature=True)
+        return download_file(
+            url,
+            destination,
+            verify_zip_signature=True,
+            retry_policy=DOWNLOAD_RETRY_POLICY,
+            budget=budget,
+            expected_size=expected_size,
+        )
     return download_file(url, destination)
 
 
@@ -136,7 +156,8 @@ class RfbPipelineOrchestrator:
         self._cleanup_policy: DiskCleanupPolicy = (
             cleanup_policy or create_disk_cleanup_policy(self._profile)
         )
-        self._downloader_fn = downloader_fn or _default_pipeline_downloader
+        self._downloader_fn = downloader_fn
+        self._budget = ConnectionBudget(DOWNLOAD_CONNECTIONS)
         self._converter_fn = converter_fn or cnpydge.to_parquet
         self._discovery_provider: PartitionDiscoveryProvider = (
             discovery_provider or WebDavPartitionDiscoveryProvider(crawler=crawler)
@@ -184,12 +205,12 @@ class RfbPipelineOrchestrator:
         for folder in (self._work_dir, *self._work_dir.glob("?" * 12)):
             if folder == current or not folder.is_dir():
                 continue
-            stale_part = folder / f"{name}.part"
-            if stale_part.is_symlink():
-                raise ValueError(
-                    f"Arquivo temporário recusado por ser link simbólico: '{stale_part}'."
-                )
-            stale_part.unlink(missing_ok=True)
+            for stale_part in (folder / f"{name}.part", *folder.glob(f"{name}.*.part")):
+                if stale_part.is_symlink():
+                    raise ValueError(
+                        f"Arquivo temporário recusado por ser link simbólico: '{stale_part}'."
+                    )
+                stale_part.unlink(missing_ok=True)
             if folder != self._work_dir and not any(folder.iterdir()):
                 folder.rmdir()
         current.mkdir(parents=True, exist_ok=True)
@@ -201,6 +222,15 @@ class RfbPipelineOrchestrator:
                     f"Destino de download recusado por ser link simbólico: '{candidate}'."
                 )
         return target_zip
+
+    def _download(self, partition: RfbTablePartition, destination: Path) -> None:
+        """Usa o downloader injetado ou o padrão, que divide arquivos grandes em conexões."""
+        if self._downloader_fn is not None:
+            self._downloader_fn(partition.download_url, destination)
+            return
+        _default_pipeline_downloader(
+            partition.download_url, destination, partition.size_bytes, self._budget
+        )
 
     def process_partition(
         self, partition: RfbTablePartition
@@ -236,7 +266,7 @@ class RfbPipelineOrchestrator:
                 downloaded_zip.name,
             )
             dl_start = time.perf_counter()
-            self._downloader_fn(partition.download_url, downloaded_zip)
+            self._download(partition, downloaded_zip)
             dl_elapsed = max(time.perf_counter() - dl_start, 1e-9)
             zip_bytes = (
                 downloaded_zip.stat().st_size

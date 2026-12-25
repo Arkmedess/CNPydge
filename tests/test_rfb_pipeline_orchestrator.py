@@ -539,8 +539,8 @@ def test_orchestrator_enforces_zip_signature_on_pipeline_download(
         lambda **_kw: client,
     )
     monkeypatch.setattr(
-        "cnpydge.network.downloader.RetryPolicy",
-        lambda: RetryPolicy(max_attempts=1),
+        "cnpydge.pipeline.rfb_pipeline_orchestrator.DOWNLOAD_RETRY_POLICY",
+        RetryPolicy(max_attempts=1),
     )
     assert real_download_file is not None
 

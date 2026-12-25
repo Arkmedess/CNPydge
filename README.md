@@ -29,6 +29,7 @@
   - [1. Linha de Comando (CLI)](#1-linha-de-comando-cli)
   - [2. Contêiner Docker & Compose](#2-contêiner-docker--compose)
   - [3. Uso Programático em Python](#3-uso-programático-em-python)
+- [Validações de Integridade e Arquivos Recusados](#validações-de-integridade-e-arquivos-recusados)
 - [Consumo Analítico Instantâneo (DuckDB & Polars)](#consumo-analítico-instantâneo-duckdb--polars)
 - [Estrutura do Repositório](#estrutura-do-repositório)
 - [Desenvolvimento & Engenharia de Qualidade](#desenvolvimento--engenharia-de-qualidade)
@@ -119,11 +120,13 @@ O catálogo do CNPydge possui mapeamento declarativo e descritores colunares par
 O CNPydge pode ser instalado diretamente no ambiente Python via [`uv`](https://docs.astral.sh/uv/) (recomendado) ou `pip`:
 
 ```bash
-# Instalação rápida via uv
+# Instalação rápida via uv (ou com conector opcional DuckDB)
 uv pip install .
+uv pip install ".[duckdb]"
 
 # Ou via pip convencional
 pip install .
+pip install ".[duckdb]"
 ```
 
 ---
@@ -143,9 +146,11 @@ python -m cnpydge --help
 cnpydge catalog --tables empresas,socios
 cnpydge --format json catalog --tables empresas
 
-# 3. Baixar apenas arquivos compactados ou executar a esteira completa
+# 3. Baixar apenas arquivos compactados ou executar a esteira completa (com banco DuckDB e logs JSON por etapa)
 cnpydge download --output-dir ./zips --tables empresas --max-workers 4
 python -m cnpydge run --output-dir ./dados_parquet --tables empresas,socios --profile balanced_rolling_eviction
+cnpydge run --output-dir ./dados_parquet --tables empresas,socios --sink duckdb
+cnpydge --log-format json run --output-dir ./dados_parquet --tables estabelecimentos --sink duckdb --sink-mode physical_tables
 
 # 4. Converter CSV local avulso e inspecionar/auditar o manifesto catalog.json gerado
 cnpydge convert ./Empresas0.csv ./empresas0.parquet --kind empresas
@@ -176,11 +181,17 @@ Integração direta com aplicações Python, esteiras Airflow, Prefect ou script
 from pathlib import Path
 import cnpydge
 
-# 1. Execução da esteira completa com esteira unitária (Rolling Eviction)
+# 1. Execução da esteira completa com esteira unitária (Rolling Eviction) e materialização opcional em DuckDB
+#    - EXTERNAL_VIEWS: views sobre os Parquets sem copiar dados
+#    - PHYSICAL_TABLES: tabelas físicas ordenadas por cnpj_basico/codigo na finalização (memory_limit padrão de 5GB)
 registros = cnpydge.run_pipeline(
     output_dir="./dados_parquet",
     tables=["empresas", "estabelecimentos"],
     profile=cnpydge.DiskRetentionProfile.BALANCED_ROLLING_EVICTION,
+    sink=cnpydge.DuckDbSink(
+        mode=cnpydge.DuckDbSinkMode.PHYSICAL_TABLES,
+        memory_limit="5GB",
+    ),
 )
 
 for reg in registros:
@@ -194,6 +205,17 @@ total_linhas = cnpydge.to_parquet(
 )
 print(f"Total de registros convertidos: {total_linhas}")
 ```
+
+---
+
+## Validações de Integridade e Arquivos Recusados
+
+A esteira encerra com código de saída diferente de zero, mensagem direta em `stderr` (sem traceback) e sem efeitos colaterais no banco ou no catálogo quando encontra entradas inválidas ou suspeitas:
+
+- **Origem WebDAV e filtros:** erros HTTP, respostas XML ilegíveis ou fora de `DAV:multistatus`, declarações `DOCTYPE`/entidades expansivas, `href` com `..`, separadores de diretório (`/` ou `\`, inclusive codificados em URL) ou caracteres de controle, listagens vazias e filtros `--tables` / `table_filter` que não correspondam a nenhuma partição disponível na origem (decisão adotada para evitar execuções silenciosas com 0 partições por erro de digitação ou espelho incompleto).
+- **Download e arquivos ZIP:** payloads sem assinatura binária `PK` (ou páginas HTML/XML de manutenção), arquivos ZIP acima de 5 GiB, vazios, com mais de um membro interno, membro com caminho/`..`/absoluto, membro criptografado, tamanho descomprimido declarado acima de 16 GiB, razão de compressão acima de 100:1 ou espaço livre em disco menor que o tamanho declarado antes da extração.
+- **Destinos locais e links simbólicos:** links simbólicos em qualquer alvo de escrita (`.part`, `.zip`, `.csv.tmp`, `.csv`, `.parquet`, `pipeline_checkpoint.json`/`.tmp`, `catalog.json`/`.tmp` e `cnpj.duckdb`/`.wal`/`.tmp`) são recusados sem seguir nem remover o alvo; diretórios `<banco>.tmp` que já existiam antes do `DuckDbSink` nunca são apagados.
+- **Checkpoint e Parquet concluídos:** `pipeline_checkpoint.json` com JSON corrompido, entradas fora do formato de objeto, estágio desconhecido, tipos inválidos ou `parquet_path` fora do diretório de saída (com mensagem indicando como corrigir ou remover o arquivo para reprocessar), além de partições marcadas como concluídas cujo Parquet esteja ausente, truncado (`PAR1`, rodapé Thrift e limites de `row_groups`) ou com esquema colunar incompatível com a tabela.
 
 ---
 
@@ -237,6 +259,15 @@ print(df_filtrado.head(5))
 
 ---
 
+## Base Mensal e Consultas
+
+```bash
+uv sync
+uv run python scripts/run_monthly.py --data-dir dados --now   # primeira rodada, manual
+```
+
+O script monta o mês mais recente em `dados/AAAA-MM` e só aponta `dados/atual` para ele se as 10 tabelas ficarem completas; guarda o mês anterior. Se falhar, rode de novo: as partições já convertidas não são baixadas outra vez. Para a checagem diária há um exemplo de timer em [deploy/systemd](deploy/systemd). Consultas, permissões e LGPD: [docs/seguranca.md](docs/seguranca.md).
+
 ## Estrutura do Repositório
 
 O projeto é estruturado em fronteiras arquiteturais claras de acordo com os princípios SOLID e as diretrizes do [ADR-0007](docs/adr/0007-desacoplamento-solid-e-descritores-colunares.md):
@@ -254,13 +285,17 @@ CNPydge/
 │   │   ├── catalog/     # Contrato de metadados e manifesto de entrega (catalog.json)
 │   │   ├── cli/         # Interface Typer/Rich com subcomandos, --format json e sinais POSIX
 │   │   ├── pipeline/    # Esteira unitária, extração atômica, checkpoints e limpeza de disco
+│   │   ├── sinks/       # Contrato DataSink e conector analítico DuckDbSink (views e tabelas físicas)
 │   │   ├── logging.py   # Logging estruturado, formato RFC 3339 e sanitização de credenciais
 │   │   └── __main__.py  # Despachador canônico de terminal e contêiner
 │   └── README.md        # Documentação da camada de orquestração
-├── docs/                # Documentação técnica de arquitetura e governança
+├── benchmarks/          # Benchmarks efêmeros do motor Rust e do DuckDbSink e consultas
+├── docs/                # Documentação técnica de arquitetura, benchmarks e governança
 │   ├── adr/             # Registros de Decisão Arquitetural (ADRs 0001 a 0007)
 │   ├── architecture/    # Visão geral de arquitetura, fluxo de dados e esquemas
+│   ├── benchmarks/      # Gargalos medidos, limites e otimizações candidatas
 │   └── governance/      # Política de versionamento SemVer e release gates
+├── scripts/             # Utilitários operacionais (limpeza segura de caches e temporários)
 ├── tests/               # Suíte automatizada com pytest e testes de integração
 ├── Dockerfile           # Imagem multi-stage otimizada com usuário não-root (UID 10001)
 ├── docker-compose.yml   # Orquestração local conteinerizada com limites de recursos
@@ -305,8 +340,13 @@ uv run ruff check .
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 
-# Ensaios de desempenho do motor nativo
+# Ensaios de desempenho do motor nativo, conversão de baixo disco e DuckDbSink e consultas
 cargo bench
+uv run python benchmarks/run_low_storage_bench.py --rows 100000
+uv run python benchmarks/run_duckdb_query_bench.py --rows 100000 --partitions 4
+
+# Inspeção (dry-run) de caches e temporários pós-teste/benchmark
+uv run python scripts/clean_artifacts.py
 ```
 
 ---
@@ -317,6 +357,7 @@ cargo bench
   - [Visão Geral da Arquitetura](docs/architecture/overview.md) — Camadas, contratos e fronteiras FFI.
   - [Fluxo de Dados Ponta a Ponta](docs/architecture/data-flow.md) — Topologia de memória e esteira sequencial.
   - [Catálogo de Esquemas Colunares](docs/architecture/schemas.md) — Mapeamento completo de tipos Apache Arrow.
+  - [Gargalos Medidos e Otimizações Candidatas](docs/benchmarks/pontos-fracos.md) — Números por etapa, limites do `DuckDbSink` e próximos ganhos.
 - **Registros de Decisão Arquitetural (ADRs):**
   - [ADR-0001: Arquitetura Híbrida Rust e Python](docs/adr/0001-arquitetura-hibrida-rust-python.md)
   - [ADR-0002: Ingestão via Mmap e Zero-Copy com Liberação de GIL](docs/adr/0002-mmap-zero-copy-e-liberacao-de-gil.md)

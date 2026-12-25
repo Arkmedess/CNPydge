@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import zipfile
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Final
 
@@ -33,14 +35,22 @@ from cnpydge.cli.signals import (
 )
 from cnpydge.logging import setup_logging
 from cnpydge.network.crawler import WebDavCrawler
+from cnpydge.network.rfb_source import RFB_WEBDAV_URL
 from cnpydge.pipeline.partition_models import (
     DiskRetentionProfile,
     PartitionProcessingRecord,
 )
 from cnpydge.pipeline.webdav_partition_discovery import WebDavPartitionDiscoveryProvider
+from cnpydge.sinks import DuckDbSink, DuckDbSinkMode
 
-DEFAULT_RFB_BASE_URL: Final[str] = "https://dadosabertos.rfb.gov.br/CNPJ/"
+DEFAULT_RFB_BASE_URL: Final[str] = RFB_WEBDAV_URL
 _COMMANDS_PANEL: Final[str] = "Comandos disponíveis:"
+
+
+class CliSink(StrEnum):
+    """Conectores analíticos suportados pela opção --sink do subcomando run."""
+
+    DUCKDB = "duckdb"
 
 app = typer.Typer(
     name="cnpydge",
@@ -253,6 +263,22 @@ def run_command(
             help="Limite opcional de partições a processar.",
         ),
     ] = None,
+    sink: Annotated[
+        CliSink | None,
+        typer.Option(
+            "--sink",
+            case_sensitive=False,
+            help="Conector opcional de destino analítico (ex.: 'duckdb').",
+        ),
+    ] = None,
+    sink_mode: Annotated[
+        DuckDbSinkMode,
+        typer.Option(
+            "--sink-mode",
+            case_sensitive=False,
+            help="Modo de materialização para o conector DuckDB ('external_views' ou 'physical_tables').",
+        ),
+    ] = DuckDbSinkMode.EXTERNAL_VIEWS,
 ) -> None:
     """Executa a esteira completa de download, extração atômica e conversão para Parquet."""
     state = _get_state(ctx)
@@ -270,6 +296,8 @@ def run_command(
         run_kwargs["max_partitions"] = max_partitions
 
     try:
+        if sink == CliSink.DUCKDB:
+            run_kwargs["sink"] = DuckDbSink(mode=sink_mode)
         records = cnpydge.run_pipeline(**run_kwargs)
     except (
         RuntimeError,
@@ -277,6 +305,7 @@ def run_command(
         OSError,
         TimeoutError,
         httpx.HTTPError,
+        zipfile.BadZipFile,
     ) as exc:
         emit_error(
             f"Erro durante a execução do pipeline: {exc}",
@@ -402,7 +431,7 @@ def download_command(
             for partition in partitions
         ]
         downloaded_paths = cnpydge.download_files_concurrently(
-            items, max_workers=max_workers
+            items, max_workers=max_workers, verify_zip_signature=True
         )
     except (
         RuntimeError,
@@ -410,6 +439,7 @@ def download_command(
         OSError,
         TimeoutError,
         httpx.HTTPError,
+        zipfile.BadZipFile,
     ) as exc:
         emit_error(f"Falha ao baixar partições: {exc}", no_color=state.no_color)
         raise typer.Exit(code=1) from None
@@ -471,11 +501,21 @@ def catalog_command(
 
     if parsed_tables is not None:
         allowed = {name.lower() for name in parsed_tables}
+        available = sorted(
+            {item.table_kind for item in discovered if item.table_kind is not None}
+        )
         discovered = [
             item
             for item in discovered
             if item.table_kind is not None and item.table_kind in allowed
         ]
+        if not discovered:
+            emit_error(
+                f"Nenhum arquivo remoto corresponde ao filtro de tabelas {parsed_tables}. "
+                f"Tabelas disponíveis na origem: {available}.",
+                no_color=state.no_color,
+            )
+            raise typer.Exit(code=1)
 
     if state.output_format == CliFormat.JSON:
         emit_json(

@@ -12,9 +12,12 @@ from typing import Any, Final
 
 from cnpydge._core import version as _core_version
 from cnpydge.logging import get_logger
+from cnpydge.network.rfb_source import RFB_WEBDAV_URL
+from cnpydge.pipeline.parquet_integrity import validate_completed_parquet
 from cnpydge.pipeline.partition_models import (
     PartitionProcessingRecord,
     RfbPartitionStage,
+    validate_confined_parquet_path,
 )
 
 LOGGER = get_logger("cnpydge.catalog.manifest_builder")
@@ -114,11 +117,9 @@ def compute_file_sha256(file_path: Path) -> str:
 
 
 def _resolve_parquet_filename(parquet_path: Path, output_dir: Path) -> str:
-    """Retorna o caminho relativo POSIX da partição quando contida no diretório de saída."""
-    try:
-        return parquet_path.resolve().relative_to(output_dir.resolve()).as_posix()
-    except ValueError:
-        return parquet_path.name
+    """Retorna o caminho relativo POSIX da partição validada dentro do diretório de saída."""
+    validate_confined_parquet_path(parquet_path, output_dir)
+    return parquet_path.resolve().relative_to(output_dir.resolve()).as_posix()
 
 
 def _resolve_partition_entry(
@@ -135,6 +136,7 @@ def _resolve_partition_entry(
         else output_dir
         / f"{Path(record.partition.remote_filename).stem.lower()}.parquet"
     )
+    validate_confined_parquet_path(parquet_path, output_dir)
     if not parquet_path.is_file():
         if record.rows_converted > 0:
             raise FileNotFoundError(
@@ -146,6 +148,7 @@ def _resolve_partition_entry(
         )
         return None
 
+    validate_completed_parquet(parquet_path, record.partition.table_canonical_name)
     return CatalogPartitionEntry(
         remote_filename=record.partition.remote_filename,
         table=record.partition.table_canonical_name,
@@ -182,7 +185,7 @@ def _aggregate_tables(
 def build_catalog_manifest(
     records: Sequence[PartitionProcessingRecord],
     output_directory: str | Path,
-    source_url: str = "https://dadosabertos.rfb.gov.br/CNPJ/",
+    source_url: str = RFB_WEBDAV_URL,
     retention_profile: str = "balanced_rolling_eviction",
     generated_at: str | None = None,
     engine_version: str | None = None,
@@ -249,9 +252,19 @@ def write_catalog_manifest(
         Caminho resolvido do arquivo `catalog.json` gravado.
     """
     target_path = Path(catalog_path)
-    target_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = target_path.with_suffix(".tmp")
+    for candidate in (target_path, tmp_path):
+        if candidate.is_symlink():
+            raise ValueError(
+                f"Destino do catálogo recusado por ser link simbólico: '{candidate}'."
+            )
+    target_path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(manifest.to_dict(), indent=2, ensure_ascii=False)
     tmp_path.write_text(f"{payload}\n", encoding="utf-8")
+    for candidate in (target_path, tmp_path):
+        if candidate.is_symlink():
+            raise ValueError(
+                f"Destino do catálogo recusado por ser link simbólico: '{candidate}'."
+            )
     tmp_path.replace(target_path)
     return target_path

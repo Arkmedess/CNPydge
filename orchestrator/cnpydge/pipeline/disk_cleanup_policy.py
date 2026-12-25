@@ -10,8 +10,8 @@ LOGGER = get_logger("cnpydge.pipeline.cleanup")
 
 
 def _unlink_and_log(path: Path, log_template: str) -> None:
-    """Remove o arquivo e registra a ocorrência no logger."""
-    if path.exists():
+    """Remove o arquivo regular e registra a ocorrência no logger sem tocar em links simbólicos."""
+    if not path.is_symlink() and path.exists():
         path.unlink(missing_ok=True)
         LOGGER.info(log_template, path.name)
 

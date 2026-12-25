@@ -1,7 +1,6 @@
 """Testes unitários para o repositório de checkpoints do pipeline (JSON)."""
 
 import json
-import logging
 from pathlib import Path
 
 import pytest
@@ -13,18 +12,82 @@ from cnpydge.pipeline.partition_models import (
 )
 
 
-def test_checkpoint_store_logs_warning_on_corrupted_json(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_checkpoint_store_rejects_corrupted_json_with_recovery_guidance(
+    tmp_path: Path,
 ) -> None:
-    """Verifica se JsonCheckpointManifestStore emite WARN ao encontrar JSON corrompido."""
-    corrupted_file = tmp_path / "corrupted_checkpoint.json"
+    """Recusa JSON corrompido em vez de ignorá-lo em silêncio e orienta como se recuperar."""
+    corrupted_file = tmp_path / "pipeline_checkpoint.json"
     corrupted_file.write_text("{arquivo_invalido_sem_fechar", encoding="utf-8")
 
-    with caplog.at_level(logging.WARNING):
-        store = JsonCheckpointManifestStore(corrupted_file)
-        assert store.get_partition_stage("Empresas0.zip") == RfbPartitionStage.PENDING_DOWNLOAD
+    with pytest.raises(ValueError) as exc_info:
+        JsonCheckpointManifestStore(corrupted_file)
 
-    assert any("Manifesto de checkpoint corrompido" in record.message for record in caplog.records)
+    msg = str(exc_info.value)
+    assert str(corrupted_file) in msg
+    assert "remova" in msg.lower() or "corrija" in msg.lower()
+    # Não sobrescreveu nem apagou o arquivo corrompido
+    assert corrupted_file.read_text(encoding="utf-8") == "{arquivo_invalido_sem_fechar"
+
+
+@pytest.mark.parametrize(
+    "tampered_payload",
+    [
+        "[]",
+        '"texto_solto"',
+        '{"Empresas0.zip": "nao_eh_objeto"}',
+        '{"Empresas0.zip": 123}',
+        '{"Empresas0.zip": {"table": "empresas", "stage": "estagio_desconhecido"}}',
+        '{"Empresas0.zip": {"table": "empresas"}}',
+        '{"Empresas0.zip": {"table": 999, "stage": "pending_download"}}',
+        '{"Empresas0.zip": {"table": "", "stage": "pending_download"}}',
+        '{"Empresas0.zip": {"table": "empresas", "stage": "conversion_completed", "rows_converted": "10"}}',
+        '{"Empresas0.zip": {"table": "empresas", "stage": "conversion_completed", "rows_converted": true}}',
+        '{"Empresas0.zip": {"table": "empresas", "stage": "conversion_completed", "rows_converted": -5}}',
+        '{"Empresas0.zip": {"table": "empresas", "stage": "conversion_completed", "parquet_path": 42}}',
+        '{"Empresas0.zip": {"table": "empresas", "stage": "conversion_completed", "source": 123}}',
+        '{"Empresas0.zip": {"table": "empresas", "stage": "conversion_completed", "snapshot": ["lista"]}}',
+        '{"Empresas0.zip": {"table": "empresas", "stage": "processing_failed", "error_message": 500}}',
+        '{"../Empresas0.zip": {"table": "empresas", "stage": "pending_download"}}',
+    ],
+)
+def test_checkpoint_store_rejects_tampered_structure_stages_and_types(
+    tmp_path: Path,
+    tampered_payload: str,
+) -> None:
+    """Recusa entradas não-objeto, estágios desconhecidos, tipos errados e chaves inseguras."""
+    manifest_path = tmp_path / "pipeline_checkpoint.json"
+    manifest_path.write_text(tampered_payload, encoding="utf-8")
+
+    with pytest.raises(ValueError) as exc_info:
+        JsonCheckpointManifestStore(manifest_path)
+
+    assert "remova" in str(exc_info.value).lower() or "corrija" in str(exc_info.value).lower()
+
+
+def test_checkpoint_store_rejects_parquet_path_outside_output_directory(
+    tmp_path: Path,
+) -> None:
+    """Recusa parquet_path fora do diretório de saída com instrução de recuperação."""
+    out_dir = tmp_path / "saida"
+    out_dir.mkdir()
+    outside_parquet = tmp_path / "fora" / "empresas0.parquet"
+    manifest_path = out_dir / "pipeline_checkpoint.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "Empresas0.zip": {
+                    "table": "empresas",
+                    "stage": "conversion_completed",
+                    "parquet_path": str(outside_parquet),
+                    "rows_converted": 10,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="fora do diretório|remova"):
+        JsonCheckpointManifestStore(manifest_path)
 
 
 def test_checkpoint_store_default_stage(tmp_path: Path) -> None:

@@ -176,3 +176,46 @@ def test_setup_logging_file_handler(tmp_path: Path) -> None:
     log_file = log_dir / "cnpydge.log"
     assert log_file.is_file()
     assert "Registro persistido em arquivo" in log_file.read_text(encoding="utf-8")
+
+
+def test_json_log_formatter_serializes_extra_fields_and_sanitizes_secrets_and_pii() -> (
+    None
+):
+    """Garante campos estruturados via `extra` no JSON com mascaramento ativo de segredos e PII."""
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    logger = setup_logging(level=logging.INFO, handler=handler, json_format=True)
+
+    logger.info(
+        "Etapa concluída",
+        extra={
+            "event": "stage_completed",
+            "stage": "download",
+            "duration_seconds": 0.25,
+            "bytes": 4096,
+            "rows": 100,
+            "rows_per_second": 400.0,
+            "source_url": "https://operador:segredo99@rfb.gov.br/Empresas0.zip",
+            "token": "tok_abc123",
+            "nested": {
+                "cpf_hint": "123.456.789-00",
+                "auth": "Bearer xyz789",
+            },
+        },
+    )
+
+    raw = stream.getvalue().strip()
+    for forbidden in ("segredo99", "tok_abc123", "123.456.789-00", "xyz789"):
+        assert forbidden not in raw
+
+    payload = json.loads(raw)
+    assert payload["event"] == "stage_completed"
+    assert payload["stage"] == "download"
+    assert payload["duration_seconds"] == 0.25
+    assert payload["bytes"] == 4096
+    assert payload["rows"] == 100
+    assert payload["rows_per_second"] == 400.0
+    assert payload["source_url"] == "https://operador:***@rfb.gov.br/Empresas0.zip"
+    assert payload["token"] == "***"
+    assert payload["nested"]["cpf_hint"] == "***.***.***-**"
+    assert payload["nested"]["auth"] == "Bearer ***"

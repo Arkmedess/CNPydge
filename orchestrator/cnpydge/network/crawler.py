@@ -8,14 +8,98 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import TracebackType
-from typing import Final, Self
+from typing import Any, Final, Self
+from urllib.parse import quote, unquote, urlsplit
+from xml.parsers import expat
 
 import httpx
 
 from cnpydge.logging import get_logger
-from cnpydge.network.resilience import RetryPolicy, execute_with_retry
+from cnpydge.network.resilience import (
+    NetworkPayloadError,
+    RetryPolicy,
+    execute_with_retry,
+)
+from cnpydge.network.rfb_source import share_auth_for
 
 LOGGER = get_logger("cnpydge.network.crawler")
+_MAX_WEBDAV_XML_BYTES: Final[int] = 8 * 1024 * 1024
+
+
+def _has_control_chars(value: str) -> bool:
+    """Detecta caracteres de controle ASCII (0x00-0x1F, 0x7F) e C1 (0x80-0x9F)."""
+    return any(ord(ch) < 32 or 0x7F <= ord(ch) <= 0x9F for ch in value)
+
+
+def _parse_safe_xml(xml_content: str) -> ET.Element:
+    """Analisa XML WebDAV recusando DTDs, entidades expansivas e payloads abusivos."""
+    raw_bytes = xml_content.encode("utf-8")
+    if len(raw_bytes) > _MAX_WEBDAV_XML_BYTES:
+        raise NetworkPayloadError(
+            f"Resposta XML WebDAV excedeu o limite de {_MAX_WEBDAV_XML_BYTES} bytes.",
+            recoverable=False,
+        )
+
+    def _reject_dtd_or_entity(*_args: Any) -> None:
+        raise NetworkPayloadError(
+            "XML WebDAV hostil recusado: DTD ou declaração de entidade não permitida.",
+            recoverable=False,
+        )
+
+    guard = expat.ParserCreate()
+    guard.StartDoctypeDeclHandler = _reject_dtd_or_entity
+    guard.EntityDeclHandler = _reject_dtd_or_entity
+    guard.UnparsedEntityDeclHandler = _reject_dtd_or_entity
+    guard.NotationDeclHandler = _reject_dtd_or_entity
+    guard.ExternalEntityRefHandler = _reject_dtd_or_entity
+    try:
+        guard.Parse(raw_bytes, True)
+        root = ET.fromstring(xml_content)
+    except (expat.ExpatError, ET.ParseError) as err:
+        raise NetworkPayloadError(
+            f"Resposta XML WebDAV ilegível ou malformada: {err}",
+            recoverable=False,
+        ) from err
+
+    expected_tag = f"{{{DAV_NS['d']}}}multistatus"
+    if root.tag != expected_tag:
+        raise NetworkPayloadError(
+            f"Resposta WebDAV inválida: elemento raiz '{root.tag}', esperado 'DAV:multistatus'.",
+            recoverable=False,
+        )
+    return root
+
+
+def _extract_safe_href_segments(href: str) -> list[str]:
+    """Extrai e valida cada segmento de caminho de um href WebDAV contra traversal e controle."""
+    if _has_control_chars(href) or "\\" in href:
+        raise NetworkPayloadError(
+            "Href WebDAV recusado por conter separador inválido ou caractere de controle.",
+            recoverable=False,
+        )
+
+    raw_path = urlsplit(href).path
+    segments: list[str] = []
+    for raw_segment in raw_path.split("/"):
+        if not raw_segment:
+            continue
+        decoded = unquote(raw_segment)
+        if (
+            not decoded
+            or decoded in {".", ".."}
+            or ".." in decoded
+            or "/" in decoded
+            or "\\" in decoded
+            or ":" in decoded
+            or _has_control_chars(decoded)
+        ):
+            raise NetworkPayloadError(
+                f"Nome remoto inseguro recusado na listagem WebDAV: {raw_segment!r}.",
+                recoverable=False,
+            )
+        segments.append(decoded)
+    return segments
+
 
 DAV_NS: Final[dict[str, str]] = {
     "d": "DAV:",
@@ -117,7 +201,7 @@ class WebDavCrawler:
             response = self.client.request(
                 "PROPFIND",
                 url,
-                auth=self.auth,
+                auth=self.auth or share_auth_for(url),
                 headers={"Depth": "1"},
             )
             response.raise_for_status()
@@ -139,26 +223,15 @@ class WebDavCrawler:
         """
         url = f"{self.base_url}/"
         LOGGER.info("Buscando períodos disponíveis no WebDAV: %s", url)
-
-        try:
-            response = self._send_propfind(url)
-        except (httpx.HTTPStatusError, httpx.RequestError):
-            LOGGER.exception(
-                "Falha ao consultar períodos no WebDAV (%s)",
-                url,
-            )
-            return []
-
-        try:
-            root = ET.fromstring(response.text)
-        except ET.ParseError:
-            LOGGER.exception("Falha de parsing XML ao listar períodos")
-            return []
+        response = self._send_propfind(url)
+        root = _parse_safe_xml(response.text)
 
         periods: list[str] = []
         for href_elem in root.findall(".//d:href", DAV_NS):
             href: str = href_elem.text or ""
-            parts: list[str] = href.strip("/").split("/")
+            if not href:
+                continue
+            parts: list[str] = _extract_safe_href_segments(href)
             if not parts:
                 continue
             folder_name: str = parts[-1]
@@ -199,16 +272,7 @@ class WebDavCrawler:
         LOGGER.info(
             "Listando arquivos WebDAV para o período '%s' em: %s", period or "raiz", url
         )
-
-        try:
-            response = self._send_propfind(url)
-        except (httpx.HTTPStatusError, httpx.RequestError):
-            LOGGER.exception(
-                "Falha ao consultar arquivos do período '%s'",
-                period or "raiz",
-            )
-            return []
-
+        response = self._send_propfind(url)
         file_list: list[RemoteFileMetadata] = self._parse_webdav_response(
             response.text, period
         )
@@ -245,9 +309,16 @@ class WebDavCrawler:
             if periods:
                 target_period = periods[0]
 
-        return self.list_files_by_period(
+        files = self.list_files_by_period(
             target_period or "", include_patterns=[pattern]
         )
+        if not files:
+            raise NetworkPayloadError(
+                f"Listagem remota WebDAV vazia em '{self.base_url}' "
+                f"(período='{target_period or 'raiz'}', padrão='{pattern}'): nenhum arquivo encontrado.",
+                recoverable=False,
+            )
+        return files
 
     def _parse_webdav_response(
         self,
@@ -264,18 +335,15 @@ class WebDavCrawler:
             Lista de instâncias imutáveis de RemoteFileMetadata dos arquivos válidos.
         """
         files: list[RemoteFileMetadata] = []
-        try:
-            root: ET.Element = ET.fromstring(xml_content)
-        except ET.ParseError:
-            LOGGER.exception("XML inválido recebido do WebDAV")
-            return []
+        root: ET.Element = _parse_safe_xml(xml_content)
 
         for resp in root.findall("d:response", DAV_NS):
             href: str | None = resp.findtext("d:href", namespaces=DAV_NS)
             if not href:
                 continue
 
-            name: str = href.strip("/").split("/")[-1]
+            segments = _extract_safe_href_segments(href)
+            name: str = segments[-1] if segments else ""
             resource_type: ET.Element | None = resp.find(".//d:resourcetype", DAV_NS)
             is_collection: bool = (
                 resource_type is not None
@@ -298,10 +366,11 @@ class WebDavCrawler:
                 else 0
             )
 
+            encoded_name = quote(name)
             file_url = (
-                f"{self.base_url}/{period}/{name}"
+                f"{self.base_url}/{period}/{encoded_name}"
                 if period
-                else f"{self.base_url}/{name}"
+                else f"{self.base_url}/{encoded_name}"
             )
             files.append(
                 RemoteFileMetadata(

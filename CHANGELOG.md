@@ -7,6 +7,47 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+### Adicionado
+- **Busca por nome (`cnpydge.query.search_by_name`):** encontra empresas por palavras da razão social ou do nome fantasia, usando a tabela `indice_nomes`, criada a cada carga em `PHYSICAL_TABLES`.
+- **Download em 4 conexões na esteira:** a Receita limita a velocidade de cada conexão. Arquivos com menos de 64 MB continuam em uma. Se ela recusar um pedido, a rodada segue em uma conexão até o fim, sem perder o que já veio. Em `download_file`, use `budget` e `expected_size`.
+- **Rodada mensal (`scripts/run_monthly.py`):** monta o mês mais recente completo, publica em `dados/atual` somente em caso de sucesso e mantém o mês anterior; exemplo de timer do systemd em `deploy/systemd`.
+- **Tabela `estabelecimentos_ativos`** no modo `PHYSICAL_TABLES`, ordenada para filtros por UF e atividade.
+- **`cnpydge.query.open_readonly`:** abre a base só para leitura, sem acesso externo, com 512MB e 1 thread.
+
+### Corrigido
+- **Página de recusa da Receita apagava download parcial:** o firewall dela responde com HTML e código 200 quando há pedidos demais; agora isso é tratado como recusa, com novas tentativas espaçadas.
+- **Nenhum download funcionava:** o endereço padrão da Receita saiu do ar e o atual exige autenticação. O padrão agora é o compartilhamento público oficial; `CNPYDGE_WEBDAV_TOKEN` substitui o identificador se ele mudar.
+- **Base nova da Receita era ignorada:** o checkpoint reconhecia partições só pelo nome, que se repete todo mês. Agora considera endereço, tamanho e data de modificação; o DuckDB não mistura meses. Checkpoints de versões anteriores são reprocessados uma vez, e um armazenamento de checkpoint próprio precisa implementar `is_current`.
+- **Listagens remotas vazias, hostis ou com erro HTTP passavam com 0 partições:** erros HTTP, XML malformado ou fora de `DAV:multistatus`, declarações DTD/entidades expansivas, `href` com `..`, separadores ou caracteres de controle, listagens sem partições de CNPJ e filtros `--tables` que não casam com nenhuma tabela disponível agora falham antes de abrir o sink ou gravar `catalog.json`.
+- **Extração e download de ZIP sem barreiras prévias:** o download da esteira e `cnpydge download` passam a exigir assinatura binária `PK`, erros `BadZipFile` saem sem traceback na CLI e o extrator recusa, antes de gravar no disco, ZIPs acima de 5 GiB, vazios, com mais de um membro, membro com caminho/`..`/absoluto, criptografia, CSV declarado acima de 16 GiB, razão de compressão acima de 100:1 ou espaço livre insuficiente.
+- **Links simbólicos, checkpoint adulterado e Parquet inválido em retomadas:** links simbólicos em destinos de escrita (`.part`, `.zip`, `.csv.tmp`, `.csv`, `.parquet`, `pipeline_checkpoint.json`/`.tmp`, `catalog.json`/`.tmp` e `cnpj.duckdb`/`.wal`/`.tmp`) são recusados sem seguir nem apagar o alvo, e um `<banco>.tmp` pré-existente não é removido pelo `DuckDbSink`; `pipeline_checkpoint.json` corrompido, com estágios/tipos inválidos ou `parquet_path` fora do diretório de saída é recusado com instrução de recuperação; partições marcadas como concluídas têm presença, integridade de rodapé/`row_groups` e esquema colunar da tabela validados antes do reuso.
+
+## [0.4.0-alpha.2] - 2026-12-22
+
+### Adicionado
+- **Benchmark de `DuckDbSink` e consultas (`benchmarks/run_duckdb_query_bench.py`):** mede tempo de carga via `DuckDbSink`, pico de RSS em subprocesso isolado por repetição, tamanho do banco e latência mediana de quatro consultas sobre `estabelecimentos` sintéticos com `cnpj_basico` embaralhado, apagando temporários mesmo em erro ou `Ctrl+C`.
+- **Métricas Estruturadas por Etapa e Diagnóstico de Gargalos (`cnpydge.logging`, `cnpydge.pipeline`, `cnpydge.sinks`):**
+  - `JsonLogFormatter` e `SensitiveDataFilter` passam a propagar e higienizar recursivamente campos estruturados `extra` sem vazar credenciais ou CPFs.
+  - Emissão de duração, bytes, linhas e linhas/s em cada etapa (`download`, `extraction`, `conversion`, `sink_load`, `finalization`) e resumo agregado ao fim da esteira (`pipeline_summary`).
+  - Relatório técnico [docs/benchmarks/pontos-fracos.md](docs/benchmarks/pontos-fracos.md) com os números medidos, escopo não coberto e otimizações candidatas priorizadas.
+- **Limpeza Segura de Artefatos (`scripts/clean_artifacts.py`):** lista por padrão caches (`pytest`, `ruff`, `mypy`, `__pycache__`), arquivos `.coverage*` e temporários `cnpydge_` com seus tamanhos, apagando apenas sob `--apply` sem seguir links simbólicos e preservando `.venv`, `.git`, `.serena`, dados do usuário e `target/` do Cargo (incluído apenas com `--cargo-target`).
+
+### Modificado
+- **`DuckDbSink` em `Mode.PHYSICAL_TABLES`:** junta todas as partições Parquet de cada tabela na `finalize()` e grava ordenado por `cnpj_basico` (ou `codigo` nas tabelas de domínio; sem ordenação quando nenhuma existir), sem índices secundários, aplicando `memory_limit` padrão de `5GB` (configurável no construtor) e diretório de derramamento (`temp_directory`) ao lado do banco removido ao encerrar.
+
+## [0.4.0-alpha.1] - 2026-12-22
+
+### Corrigido
+- **DuckDB:** execução parcial (`--max-partitions`) não encolhe mais tabelas já carregadas, e erros do banco deixam de aparecer como traceback na CLI.
+
+### Adicionado
+- **Benchmarks do motor:** suíte Criterion (`engine/benches/parser_bench.rs`) e runner `benchmarks/run_low_storage_bench.py`, que mede vazão, compressão, pico de memória e de disco com dados sintéticos, mantendo uma tabela por vez em disco (`--work-dir` escolhe onde).
+- **Contrato Abstrato `DataSink` e Conector Analítico `DuckDbSink` (`cnpydge.sinks`):**
+  - Interface abstrata `DataSink` (`initialize`, `consume_partition`, `finalize`, `rollback`) para desacoplar destinos analíticos e relacionais da esteira principal.
+  - Adaptador `DuckDbSink` com geração automática de `cnpj.duckdb` nos modos `Mode.EXTERNAL_VIEWS` (views SQL sobre as partições Parquet, sem duplicar dados em disco) e `Mode.PHYSICAL_TABLES` (cópia colunar em tabelas físicas, sem índices secundários, que custavam muito em disco e memória).
+  - Transação SQL explícita com `rollback()` sem estado parcial em caso de erro, escape seguro para caminhos e identificadores com espaços ou aspas, reexecução idempotente e inclusão automática de partições retomadas por checkpoint sob *Rolling Eviction*.
+  - Dependência opcional `cnpydge[duckdb]`, injeção opcional `sink` em `RfbPipelineOrchestrator` e `cnpydge.run_pipeline`, e flags `--sink duckdb` / `--sink-mode` no subcomando `cnpydge run`.
+
 ## [0.3.0] - 2026-12-12
 
 ### Adicionado

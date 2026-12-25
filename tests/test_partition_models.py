@@ -1,5 +1,6 @@
 """Testes unitários para os modelos e contratos declarativos de domínio do pipeline."""
 
+import pytest
 from cnpydge.pipeline.partition_models import (
     DiskRetentionProfile,
     PartitionProcessingRecord,
@@ -80,3 +81,29 @@ def test_rfb_table_registry_custom_mapping() -> None:
     custom_registry = RfbTableRegistry(prefix_map={"nova_tabela": "novas_entidades"})
     assert custom_registry.infer_table_kind("Nova_Tabela_2026.zip") == "novas_entidades"
     assert custom_registry.infer_table_kind("Empresas0.zip") is None
+
+
+@pytest.mark.parametrize(
+    "unsafe_name",
+    [
+        "",
+        ".",
+        "..",
+        "../Empresas0.zip",
+        "sub/Empresas0.zip",
+        "sub\\Empresas0.zip",
+        "Empresas..0.zip",
+        "Empresas0\x00.zip",
+        "Empresas0\n.zip",
+        "Empresas0\x7f.zip",
+        "C:Empresas0.zip",
+    ],
+)
+def test_rfb_table_partition_rejects_unsafe_remote_filename(unsafe_name: str) -> None:
+    """Impede instanciação de partição com nome remoto contendo traversal, separador ou controle."""
+    with pytest.raises(ValueError):
+        RfbTablePartition(
+            remote_filename=unsafe_name,
+            table_canonical_name="empresas",
+            download_url="https://mock/Empresas0.zip",
+        )

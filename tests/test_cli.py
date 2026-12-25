@@ -512,3 +512,134 @@ def test_cli_error_paths_and_main_usage_exit_code_2(
     )
     assert missing_res.exit_code == 1
     assert "Arquivo Parquet ausente" in missing_res.stderr
+
+
+def test_cli_run_with_sink_duckdb_creates_database(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    sample_empresa_csv_content: str,
+) -> None:
+    """Valida integração da flag --sink duckdb na CLI gerando cnpj.duckdb ponta a ponta."""
+    import zipfile
+
+    import duckdb
+
+    output_dir = tmp_path / "out_cli_duckdb"
+    remote_dir = tmp_path / "remote_cli"
+    remote_dir.mkdir(parents=True)
+    emp_zip = remote_dir / "Empresas0.zip"
+    with zipfile.ZipFile(emp_zip, "w") as zf:
+        zf.writestr("Empresas0.csv", sample_empresa_csv_content)
+
+    mock_provider = MagicMock()
+    mock_provider.discover_partitions.return_value = [
+        RfbTablePartition(
+            remote_filename="Empresas0.zip",
+            table_canonical_name="empresas",
+            download_url="https://mock/Empresas0.zip",
+            size_bytes=emp_zip.stat().st_size,
+        )
+    ]
+    monkeypatch.setattr(
+        "cnpydge.pipeline.rfb_pipeline_orchestrator.WebDavPartitionDiscoveryProvider",
+        MagicMock(return_value=mock_provider),
+    )
+
+    def fake_download(url: str, dest: Path) -> Path:
+        dest.write_bytes(emp_zip.read_bytes())
+        return dest
+
+    monkeypatch.setattr(
+        "cnpydge.pipeline.rfb_pipeline_orchestrator.download_file",
+        fake_download,
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        [
+            "--format",
+            "json",
+            "run",
+            "--output-dir",
+            str(output_dir),
+            "--sink",
+            "duckdb",
+        ],
+    )
+
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "ok"
+    assert payload["total_rows"] == 2
+
+    db_path = output_dir / "cnpj.duckdb"
+    assert db_path.is_file()
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM empresas").fetchone() == (2,)
+
+
+def test_cli_run_with_sink_duckdb_without_optional_dependency_fails_clearly(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Garante que --sink duckdb falhe com mensagem clara em stderr e exit != 0 sem duckdb."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "duckdb", None)
+    mock_run = MagicMock()
+    monkeypatch.setattr("cnpydge.run_pipeline", mock_run)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        ["run", "--output-dir", str(tmp_path / "out"), "--sink", "duckdb"],
+    )
+
+    assert result.exit_code != 0
+    assert "duckdb" in result.stderr.lower()
+    assert "Traceback" not in result.stderr
+    mock_run.assert_not_called()
+
+
+def test_cli_catalog_fails_when_table_filter_matches_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Garante exit != 0 e erro limpo em cnpydge catalog quando --tables não casa com nada."""
+    mock_crawler_instance = MagicMock()
+    mock_crawler_instance.catalog.return_value = [
+        RemoteFileMetadata(
+            name="Empresas0.zip",
+            url="https://mock/Empresas0.zip",
+            size_bytes=1024,
+        )
+    ]
+    monkeypatch.setattr(
+        "cnpydge.cli.commands.WebDavCrawler",
+        MagicMock(return_value=mock_crawler_instance),
+    )
+
+    runner = CliRunner()
+    res = runner.invoke(app, ["catalog", "--tables", "inexistente"])
+    assert res.exit_code == 1
+    assert "Traceback" not in res.stderr
+    assert "inexistente" in res.stderr
+
+
+def test_cli_run_handles_bad_zip_file_without_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Garante exit != 0 e ausência de traceback quando o extrator levanta BadZipFile."""
+    import zipfile
+
+    def raise_bad_zip(**_kwargs: object) -> list[PartitionProcessingRecord]:
+        raise zipfile.BadZipFile("arquivo ZIP truncado")
+
+    monkeypatch.setattr("cnpydge.run_pipeline", raise_bad_zip)
+    runner = CliRunner()
+    res = runner.invoke(app, ["run", "--output-dir", str(tmp_path / "out")])
+
+    assert res.exit_code == 1
+    assert "Traceback" not in res.stderr
+    assert "ZIP" in res.stderr

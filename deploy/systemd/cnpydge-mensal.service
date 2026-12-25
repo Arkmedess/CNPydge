@@ -1,0 +1,14 @@
+# Exemplo de unidade de usuário. Ajuste o caminho do repositório antes de instalar.
+# Instalação: copie os dois arquivos para ~/.config/systemd/user/ e rode
+#   systemctl --user daemon-reload && systemctl --user enable --now cnpydge-mensal.timer
+[Unit]
+Description=Atualização mensal da base CNPJ (CNPydge)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/CNPydge
+ExecStart=%h/CNPydge/.venv/bin/python scripts/run_monthly.py --data-dir %h/CNPydge/dados
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true

@@ -307,11 +307,11 @@ def test_build_catalog_manifest_omits_zero_row_partition_without_file(
     assert manifest.engine_version == cnpydge.version()
 
 
-def test_build_catalog_manifest_handles_external_parquet_path_fallback(
+def test_build_catalog_manifest_rejects_external_parquet_path(
     tmp_path: Path,
     sample_empresa_csv_content: str,
 ) -> None:
-    """Garante uso apenas do nome do arquivo quando o Parquet estiver fora de output_directory."""
+    """Recusa catalogar ou ler hash SHA-256 de parquet_path fora de output_directory."""
     external_dir = tmp_path / "external"
     external_dir.mkdir()
     output_dir = tmp_path / "catalog_root"
@@ -331,10 +331,8 @@ def test_build_catalog_manifest_handles_external_parquet_path_fallback(
         rows_converted=rows,
     )
 
-    manifest = build_catalog_manifest([record], output_directory=output_dir)
-
-    assert manifest.total_partitions == 1
-    assert manifest.partitions[0].parquet_filename == "empresas0.parquet"
+    with pytest.raises(ValueError, match="fora do diretório"):
+        build_catalog_manifest([record], output_directory=output_dir)
 
 
 def test_orchestrator_skip_fallback_for_minimal_checkpoint_store(
@@ -356,6 +354,9 @@ def test_orchestrator_skip_fallback_for_minimal_checkpoint_store(
             return None
 
         def is_partition_completed(self, partition_filename: str) -> bool:
+            return True
+
+        def is_current(self, partition: RfbTablePartition) -> bool:
             return True
 
     orchestrator = RfbPipelineOrchestrator(

@@ -91,6 +91,8 @@ Rodada inteira com `scripts/run_monthly.py`, download em uma conexão e limite d
 | Pico de memória do processo | 5,4 GB |
 | Pico de disco / tamanho final | 36 GB / 19 GB (banco: 10,4 GB) |
 
+O índice `indice_nomes`, medido depois em uma nova carga dos mesmos Parquets, acrescenta 148 s e 2,5 GB ao banco (13 GB no total), sem mudar o pico de memória. Eliminar palavras repetidas em toda a base estourava os `5GB`.
+
 A origem limita cada conexão: 4 conexões somaram 18 MB/s. Pedidos demais em pouco tempo são bloqueados por minutos, com uma página HTML e código 200.
 
 ---

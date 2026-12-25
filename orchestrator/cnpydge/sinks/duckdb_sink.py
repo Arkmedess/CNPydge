@@ -471,8 +471,8 @@ class DuckDbSink(DataSink):
         }
         tables = [
             table
-            for table, column in NAME_SOURCES.items()
-            if {(table, column), (table, "cnpj_basico")} <= available
+            for table, columns in NAME_SOURCES.items()
+            if {(table, column) for column in columns} <= available
         ]
         if not tables:
             return

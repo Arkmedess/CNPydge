@@ -43,6 +43,7 @@ Medidas na base nacional de 2026-12 (74,8 milhões de estabelecimentos, 71,5 mil
 | Empresa, sócios ou Simples de um `cnpj_basico` | 4 a 5 ms |
 | Contagem por UF e atividade (`estabelecimentos_ativos`) | 1 ms |
 | Página por UF e atividade ou município (`estabelecimentos_ativos`) | 7 ms |
+| Nome com `search_by_name` | 0,1 a 0,4 s; palavras muito comuns ("silva"), até 1,7 s |
 | Parte do nome com `ILIKE`, sem índice | 0,7 a 2,9 s |
 
 - Com 8 buscas por CNPJ simultâneas: cerca de 450 por segundo, 99% abaixo de 30 ms.

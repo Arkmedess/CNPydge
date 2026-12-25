@@ -113,22 +113,21 @@ def test_conexao_de_consulta_nao_cria_banco_ausente(tmp_path: Path) -> None:
 
 
 def _load_names(
-    base: Path, empresas: list[tuple[str, str]], fantasias: list[tuple[str, str]]
+    base: Path,
+    empresas: list[tuple[str, str]],
+    fantasias: list[tuple[str, str, str]],
 ) -> Path:
     base.mkdir(exist_ok=True)
     sink = DuckDbSink(mode=Mode.PHYSICAL_TABLES)
     sink.initialize(base)
-    for table, column, rows in (
-        ("empresas", "razao_social", empresas),
-        ("estabelecimentos", "nome_fantasia", fantasias),
+    for table, columns, rows in (
+        ("empresas", ("cnpj_basico", "razao_social"), empresas),
+        ("estabelecimentos", ("cnpj_basico", "cnpj_ordem", "nome_fantasia"), fantasias),
     ):
         if rows:
             parquet = base / f"{table}0.parquet"
-            columns = {
-                "cnpj_basico": [r[0] for r in rows],
-                column: [r[1] for r in rows],
-            }
-            pq.write_table(pa.table(columns), parquet)
+            data = dict(zip(columns, map(list, zip(*rows, strict=True)), strict=True))
+            pq.write_table(pa.table(data), parquet)
             sink.consume_partition(table, parquet, len(rows))
     sink.finalize(None)
     return base / "cnpj.duckdb"
@@ -141,7 +140,11 @@ EMPRESAS = [
     ("00000003", ""),
     ("00000004", "HOLDING XYZ SA"),
 ]
-FANTASIAS = [("00000004", "Padaria do Zé"), ("00000004", "Padaria do Zé")]
+FANTASIAS = [
+    ("00000004", "0001", "Padaria do Zé"),
+    ("00000004", "0002", "Padaria do Zé"),
+    ("00000004", "0003", "Mercado Central"),
+]
 
 
 @pytest.mark.parametrize(
@@ -154,6 +157,9 @@ FANTASIAS = [("00000004", "Padaria do Zé"), ("00000004", "Padaria do Zé")]
         ("padar jorge", []),
         ("jorge", ["00000001", "00000002", "00000003"]),
         ("zé padaria ltda", ["00000004"]),
+        ("mercado zé", []),
+        ("central mercado", ["00000004"]),
+        ("mercado", ["00000002", "00000004"]),
         ("12345678901", []),
         ("de ltda", []),
         ("", []),
@@ -168,10 +174,22 @@ def test_busca_por_nome(tmp_path: Path, text: str, expected: list[str]) -> None:
 def test_busca_por_nome_respeita_limite_e_devolve_razao_social(tmp_path: Path) -> None:
     with open_readonly(_load_names(tmp_path, EMPRESAS, FANTASIAS)) as conn:
         assert search_by_name(conn, "padaria", limit=1) == [
-            ("00000001", "PADARIA SÃO JORGE LTDA")
+            ("00000001", "", "PADARIA SÃO JORGE LTDA")
         ]
         with pytest.raises(ValueError, match="limit"):
             search_by_name(conn, "padaria", limit=0)
+
+
+def test_razao_social_vem_antes_e_o_estabelecimento_do_nome_e_informado(
+    tmp_path: Path,
+) -> None:
+    empresas = [("00000001", "BANCO XYZ"), ("00000009", "MERCADO REAL")]
+    fantasias = [("00000001", "0007", "Mercado Real")]
+    with open_readonly(_load_names(tmp_path, empresas, fantasias)) as conn:
+        assert search_by_name(conn, "mercado real") == [
+            ("00000009", "", "MERCADO REAL"),
+            ("00000001", "0007", "BANCO XYZ"),
+        ]
 
 
 def test_indice_acompanha_recarga_parcial_e_some_no_modo_views(tmp_path: Path) -> None:
@@ -179,7 +197,7 @@ def test_indice_acompanha_recarga_parcial_e_some_no_modo_views(tmp_path: Path) -
     _load_names(tmp_path, [("00000009", "NOVA EMPRESA")], [])
     with open_readonly(db) as conn:
         assert search_by_name(conn, "jorge") == []
-        assert search_by_name(conn, "nova") == [("00000009", "NOVA EMPRESA")]
+        assert search_by_name(conn, "nova") == [("00000009", "", "NOVA EMPRESA")]
         words = conn.execute("SELECT palavra FROM indice_nomes").fetchall()
     assert ("PADARIA",) in words
 

@@ -8,11 +8,14 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 ## [Unreleased]
 
 ### Adicionado
+- **Busca por nome (`cnpydge.query.search_by_name`):** encontra empresas por palavras da razão social ou do nome fantasia, usando a tabela `indice_nomes`, criada a cada carga em `PHYSICAL_TABLES`.
+- **Download em 4 conexões na esteira:** a Receita limita a velocidade de cada conexão. Arquivos com menos de 64 MB continuam em uma. Se ela recusar um pedido, a rodada segue em uma conexão até o fim, sem perder o que já veio. Em `download_file`, use `budget` e `expected_size`.
 - **Rodada mensal (`scripts/run_monthly.py`):** monta o mês mais recente completo, publica em `dados/atual` somente em caso de sucesso e mantém o mês anterior; exemplo de timer do systemd em `deploy/systemd`.
 - **Tabela `estabelecimentos_ativos`** no modo `PHYSICAL_TABLES`, ordenada para filtros por UF e atividade.
 - **`cnpydge.query.open_readonly`:** abre a base só para leitura, sem acesso externo, com 512MB e 1 thread.
 
 ### Corrigido
+- **Página de recusa da Receita apagava download parcial:** o firewall dela responde com HTML e código 200 quando há pedidos demais; agora isso é tratado como recusa, com novas tentativas espaçadas.
 - **Nenhum download funcionava:** o endereço padrão da Receita saiu do ar e o atual exige autenticação. O padrão agora é o compartilhamento público oficial; `CNPYDGE_WEBDAV_TOKEN` substitui o identificador se ele mudar.
 - **Base nova da Receita era ignorada:** o checkpoint reconhecia partições só pelo nome, que se repete todo mês. Agora considera endereço, tamanho e data de modificação; o DuckDB não mistura meses. Checkpoints de versões anteriores são reprocessados uma vez, e um armazenamento de checkpoint próprio precisa implementar `is_current`.
 - **Listagens remotas vazias, hostis ou com erro HTTP passavam com 0 partições:** erros HTTP, XML malformado ou fora de `DAV:multistatus`, declarações DTD/entidades expansivas, `href` com `..`, separadores ou caracteres de controle, listagens sem partições de CNPJ e filtros `--tables` que não casam com nenhuma tabela disponível agora falham antes de abrir o sink ou gravar `catalog.json`.
@@ -22,7 +25,7 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 ## [0.4.0-alpha.2] - 2026-12-22
 
 ### Adicionado
-- **Benchmark de `DuckDbSink` e Consultas de CRM (`benchmarks/run_duckdb_crm_bench.py`):** mede tempo de carga via `DuckDbSink`, pico de RSS em subprocesso isolado por repetição, tamanho do banco e latência mediana de quatro consultas de CRM sobre `estabelecimentos` sintéticos com `cnpj_basico` embaralhado, apagando temporários mesmo em erro ou `Ctrl+C`.
+- **Benchmark de `DuckDbSink` e consultas (`benchmarks/run_duckdb_query_bench.py`):** mede tempo de carga via `DuckDbSink`, pico de RSS em subprocesso isolado por repetição, tamanho do banco e latência mediana de quatro consultas sobre `estabelecimentos` sintéticos com `cnpj_basico` embaralhado, apagando temporários mesmo em erro ou `Ctrl+C`.
 - **Métricas Estruturadas por Etapa e Diagnóstico de Gargalos (`cnpydge.logging`, `cnpydge.pipeline`, `cnpydge.sinks`):**
   - `JsonLogFormatter` e `SensitiveDataFilter` passam a propagar e higienizar recursivamente campos estruturados `extra` sem vazar credenciais ou CPFs.
   - Emissão de duração, bytes, linhas e linhas/s em cada etapa (`download`, `extraction`, `conversion`, `sink_load`, `finalization`) e resumo agregado ao fim da esteira (`pipeline_summary`).

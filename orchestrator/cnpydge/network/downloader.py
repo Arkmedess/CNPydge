@@ -10,6 +10,7 @@ from typing import Any, Final
 import httpx
 
 from cnpydge.logging import get_logger
+from cnpydge.network.parallel_download import ConnectionBudget, ParallelDownload
 from cnpydge.network.resilience import (
     NetworkPayloadError,
     RetryPolicy,
@@ -138,6 +139,13 @@ def _stream_single_download_attempt(
                 recoverable=True,
             )
         response.raise_for_status()
+        if dest_path.suffix.lower() == ".zip" and "text/html" in response.headers.get(
+            "Content-Type", ""
+        ):
+            raise NetworkPayloadError(
+                "A origem recusou o pedido: devolveu página HTML/XML no lugar do ZIP.",
+                recoverable=True,
+            )
 
         is_partial = response.status_code == 206
         if not is_partial and file_mode == "ab":
@@ -176,6 +184,25 @@ def _stream_single_download_attempt(
     return downloaded_bytes
 
 
+def _validated_size(
+    part_path: Path, dest_path: Path, verify_zip_signature: bool
+) -> int:
+    """Tamanho do arquivo juntado das partes, ou 0 se o conteúdo for inválido e descartado."""
+    size = part_path.stat().st_size
+    try:
+        validate_downloaded_payload(
+            part_path=part_path,
+            dest_path=dest_path,
+            downloaded_bytes=size,
+            expected_total_bytes=size,
+            verify_zip_signature=verify_zip_signature,
+        )
+    except NetworkPayloadError as error:
+        LOGGER.warning("Conteúdo de '%s' recusado: %s", dest_path.name, error)
+        return 0
+    return size
+
+
 def download_file(
     url: str,
     destination: str | Path,
@@ -186,6 +213,8 @@ def download_file(
     on_progress: Callable[[int, int | None], None] | None = None,
     retry_policy: RetryPolicy | None = None,
     verify_zip_signature: bool = False,
+    budget: ConnectionBudget | None = None,
+    expected_size: int | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
     random_fn: Callable[[], float] = random.random,
 ) -> Path:
@@ -201,6 +230,9 @@ def download_file(
         on_progress: Callback opcional recebendo (bytes_baixados, total_bytes).
         retry_policy: Política opcional de retentativas exponenciais com decorrelated jitter.
         verify_zip_signature: Se True, valida magic bytes ZIP (`PK`) em destinos `.zip`.
+        budget: Conexões simultâneas por arquivo; exige `expected_size`. Reaproveite o mesmo
+            objeto entre downloads para que uma recusa da origem valha para os próximos.
+        expected_size: Tamanho do arquivo remoto em bytes, quando já conhecido pela listagem.
         sleep_fn: Função de pausa entre retentativas (para injeção em testes).
         random_fn: Função geradora de jitter aleatório [0.0, 1.0).
 
@@ -228,23 +260,41 @@ def download_file(
             return dest_path
 
         start_time: float = time.perf_counter()
-        downloaded_bytes = execute_with_retry(
-            operation=lambda: _stream_single_download_attempt(
-                http_client=http_client,
+        downloaded_bytes = 0
+        if budget is not None and budget.connections > 1 and expected_size:
+            parallel = ParallelDownload(
+                client=http_client,
                 url=url,
-                part_path=part_path,
-                dest_path=dest_path,
-                auth_kwarg=auth_kwarg,
-                resume=resume,
+                auth=auth_kwarg,
+                size=expected_size,
                 chunk_size=chunk_size,
+                retry=lambda operation, name: execute_with_retry(
+                    operation, active_policy, name, sleep_fn, random_fn
+                ),
                 on_progress=on_progress,
-                verify_zip_signature=verify_zip_signature,
-            ),
-            policy=active_policy,
-            operation_name=f"GET {dest_path.name}",
-            sleep_fn=sleep_fn,
-            random_fn=random_fn,
-        )
+            )
+            if parallel.fill(dest_path, part_path, budget):
+                downloaded_bytes = _validated_size(
+                    part_path, dest_path, verify_zip_signature
+                )
+        if not downloaded_bytes:
+            downloaded_bytes = execute_with_retry(
+                operation=lambda: _stream_single_download_attempt(
+                    http_client=http_client,
+                    url=url,
+                    part_path=part_path,
+                    dest_path=dest_path,
+                    auth_kwarg=auth_kwarg,
+                    resume=resume,
+                    chunk_size=chunk_size,
+                    on_progress=on_progress,
+                    verify_zip_signature=verify_zip_signature,
+                ),
+                policy=active_policy,
+                operation_name=f"GET {dest_path.name}",
+                sleep_fn=sleep_fn,
+                random_fn=random_fn,
+            )
 
         elapsed: float = max(time.perf_counter() - start_time, 1e-9)
         tput_mb: float = (downloaded_bytes / (1024 * 1024)) / elapsed

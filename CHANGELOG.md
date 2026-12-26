@@ -15,7 +15,7 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - **Rodada mensal em Podman sem root:** arquivos do systemd em `deploy/podman` e guia em `docs/podman.md`.
 - **Simulação de uso (`benchmarks/run_usage_simulation.py`):** mostra latência, CPU e disco de cada tipo de consulta.
 - **Busca por nome (`cnpydge.query.search_by_name`):** encontra empresas por palavras da razão social ou do nome fantasia, usando a tabela `indice_nomes`, criada a cada carga em `PHYSICAL_TABLES`.
-- **Download em 4 conexões na esteira:** a Receita limita a velocidade de cada conexão. Arquivos com menos de 64 MB continuam em uma. Se ela recusar um pedido, a rodada segue em uma conexão até o fim, sem perder o que já veio. Em `download_file`, use `budget` e `expected_size`.
+- **Download em 4 conexões na esteira:** a Receita limita a velocidade de cada conexão. Arquivos com menos de 64 MB continuam em uma. Se ela recusar um pedido, o arquivo termina em uma conexão, sem perder o que já veio, e o paralelo volta depois de uma pausa que cresce a cada recusa. Em `download_file`, use `budget` e `expected_size`.
 - **Rodada mensal (`scripts/run_monthly.py`):** monta o mês mais recente completo, publica em `dados/atual` somente em caso de sucesso e mantém o mês anterior; exemplo de timer do systemd em `deploy/systemd`.
 - **Tabela `estabelecimentos_ativos`** no modo `PHYSICAL_TABLES`, ordenada para filtros por UF e atividade.
 - **`cnpydge.query.open_readonly`:** abre a base só para leitura, sem acesso externo, com 512MB e 1 thread.

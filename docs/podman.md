@@ -23,7 +23,7 @@ journalctl --user -u cnpydge-mensal -f             # acompanhar
 A checagem diária só monta a base quando a Receita publica um mês novo e completo, confirmado em duas checagens seguidas. Para a primeira base sem esperar a segunda, rode à mão:
 
 ```bash
-podman run --rm --userns=keep-id:uid=10001,gid=10001 \
+podman run --rm --init --userns=keep-id:uid=10001,gid=10001 \
   --read-only --cap-drop=all --security-opt=no-new-privileges \
   --memory=4g --memory-swap=4g --cpus=2 \
   -v ~/cnpydge-dados:/app/data:Z --entrypoint python \

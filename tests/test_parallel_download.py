@@ -200,17 +200,21 @@ def test_interrupcao_para_as_outras_partes(tmp_path: Path) -> None:
     assert not (tmp_path / "a.zip").exists()
 
 
-def test_recusa_do_firewall_vale_para_os_proximos_arquivos(tmp_path: Path) -> None:
+def test_recusa_pausa_o_paralelo_por_cada_vez_mais_arquivos(tmp_path: Path) -> None:
     budget = ConnectionBudget(4)
-    refusals = iter([True])
-    server = FakeServer(lambda r: REJECTED if next(refusals, False) else None)
-    _assert_ok(_download(server, tmp_path / "a.zip", budget))
-    assert budget.connections == 1
-
-    (tmp_path / "a.zip").unlink()
-    server.ranges.clear()
-    _assert_ok(_download(server, tmp_path / "a.zip", budget))
-    assert server.ranges == [""]
+    used_parallel = []
+    for refused in (True, False, True, False, False, False):
+        refusals = iter([refused])
+        server = FakeServer(
+            lambda r, refusals=refusals: (
+                REJECTED if r != "" and next(refusals, False) else None
+            )
+        )
+        _assert_ok(_download(server, tmp_path / "a.zip", budget))
+        (tmp_path / "a.zip").unlink()
+        used_parallel.append(any(server.ranges))
+    # Uma recusa pausa um arquivo; a segunda, dois.
+    assert used_parallel == [True, False, True, False, False, True]
 
 
 def test_pagina_de_recusa_nao_apaga_o_que_ja_foi_baixado(tmp_path: Path) -> None:

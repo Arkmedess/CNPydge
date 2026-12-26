@@ -13,6 +13,8 @@ Volume=%h/cnpydge-dados:/app/data:Z
 # Os arquivos gerados pertencem ao seu usuário, e não a um UID interno do contêiner.
 UserNS=keep-id:uid=10001,gid=10001
 ReadOnly=true
+# Sem isto o Python ignora o pedido de parada e só sai à força.
+RunInit=true
 DropCapability=all
 NoNewPrivileges=true
 PodmanArgs=--memory=4g --memory-swap=4g --cpus=2

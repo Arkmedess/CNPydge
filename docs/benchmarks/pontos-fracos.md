@@ -95,12 +95,28 @@ O índice `indice_nomes`, medido depois em uma nova carga dos mesmos Parquets, a
 
 A origem limita cada conexão: 4 conexões somaram 18 MB/s. Pedidos demais em pouco tempo são bloqueados por minutos, com uma página HTML e código 200.
 
+### 1.6 Montagem da base de consulta (`Mode.SERVING`)
+
+Mesmos 37 Parquets de 2026-12, com 2 CPUs, teto de 3 GB no processo e `2GB` no DuckDB:
+
+| Etapa | Medida |
+| :--- | ---: |
+| `fichas.bin` (71,5 milhões de empresas) | 456 s |
+| Tabelas `busca` e `resumo` | 2 min |
+| Índice de nomes | cerca de 2 min 30 s |
+| Total | 12 min 13 s, 1.278 s de CPU |
+| Pico de memória do processo | 2,6 GB |
+| Pico de disco, além dos Parquets | 18 GB |
+| Tamanho final | 7,1 GB de fichas e 1,7 GB de banco |
+
+A primeira versão ordenava as tabelas no DuckDB antes de gravar as fichas: 27 GB de disco, 4,6 GB de memória e 11 GB de fichas. As 573 mil fichas sorteadas das duas versões são idênticas.
+
 ---
 
 ## 2. O Que NÃO Foi Medido
 
 1. **Rodada mensal completa com o download em 4 conexões**, incluindo se a origem a bloqueia.
-2. **Servidor pequeno:** as consultas foram medidas em uma máquina de 16 núcleos.
+2. **Servidor alugado:** os limites de CPU e memória foram simulados nesta máquina; o disco e a rede de uma VPS não foram medidos.
 3. **Cache frio do sistema operacional (`drop_caches`):** as medições rodaram sem limpar o *page cache* do kernel Linux (operação que exige privilégio `root`), portanto leituras logo após a geração dos Parquets se beneficiam de páginas quentes em RAM.
 4. **Consultas com `JOIN` entre tabelas (`estabelecimentos JOIN empresas JOIN socios JOIN simples`) e concorrência:** não foram medidas junções multi-tabela nem leituras concorrentes de múltiplos clientes analíticos sobre o mesmo `.duckdb`.
 5. **Outros sistemas de arquivos e plataformas:** não foram medidos discos magnéticos (HDD), volumes em rede (NFS/SMB), containers com I/O limitado ou Windows/macOS.
@@ -114,18 +130,12 @@ A origem limita cada conexão: 4 conexões somaram 18 MB/s. Pedidos demais em po
 1. **Sobreposição entre download e processamento local (*prefetch* limitado a 1 partição):**
    - *Onde:* `RfbPipelineOrchestrator.run_pipeline`.
    - *Ganho esperado:* em execuções reais via internet, esconde quase todo o menor tempo entre rede (`download` de `N+1`) e processamento local (`extraction + conversion` de `N`), mantendo no máximo 1 arquivo `.zip` adicional em `.tmp_work`.
-2. **Descompressão ZIP em streaming direto no motor Rust (eliminação do CSV intermediário em disco):**
-   - *Onde:* `engine/` (leitura DEFLATE em streaming para os parsers existentes) + `RfbPipelineOrchestrator`.
-   - *Ganho esperado:* elimina a etapa `extraction` em Python (`8,9%` do tempo local, maior em ZIPs reais de vários GB) e corta pela raiz a escrita e releitura de centenas de MB/GB de `.csv` temporários em disco.
-3. **Tabela/projeção auxiliar estreita ordenada por `(uf, cnae_fiscal_principal, municipio)` (opcional):**
-   - *Onde:* modo ou opção dedicada no `DuckDbSink` ao materializar `estabelecimentos`.
-   - *Ganho esperado:* permite poda por *zone maps* também nas consultas de segmentação geográfica/setorial em bases de 60M linhas, copiando apenas as 6–7 colunas de filtro em vez de duplicar as 30 colunas da tabela principal.
-4. **Paralelismo por blocos de linhas no motor Rust para tabelas largas (`estabelecimentos`):**
+2. **Paralelismo por blocos de linhas no motor Rust para tabelas largas (`estabelecimentos`):**
    - *Onde:* `engine/src/converter.rs` e `engine/src/estabelecimento.rs`.
    - *Ganho esperado:* dividir fatias do buffer de entrada alinhadas em `\n` entre threads antes da escrita dos *row groups* Parquet reduz os `29,2%` gastos na conversão de tabelas de 30 colunas em CPUs multi-core.
-5. **Hash `SHA-256` incremental durante a escrita ou persistido no checkpoint:**
+3. **Hash `SHA-256` incremental durante a escrita ou persistido no checkpoint:**
    - *Onde:* geração/conversão de Parquet + `JsonCheckpointManifestStore` + `build_catalog_manifest`.
    - *Ganho esperado:* evita reler todos os arquivos `.parquet` do disco na etapa `finalization` apenas para montar o `catalog.json`, especialmente útil em retomadas parciais sobre dezenas de gigabytes já convertidos.
-6. **`--release` nos comandos de desenvolvimento que medem desempenho:**
+4. **`--release` nos comandos de desenvolvimento que medem desempenho:**
    - *Onde:* documentação dos benchmarks (`maturin develop --release`).
    - *Ganho esperado:* evita medir por engano um motor **15,9x** mais lento. Não afeta quem instala com `uv sync`.

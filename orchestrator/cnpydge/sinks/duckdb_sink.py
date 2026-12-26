@@ -12,12 +12,22 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from cnpydge import _core
 from cnpydge.logging import get_logger
 from cnpydge.sinks.base_sink import DataSink
 from cnpydge.sinks.name_index import (
     NAME_INDEX_TABLE,
     NAME_SOURCES,
     create_name_index_sql,
+)
+from cnpydge.sinks.serving_base import (
+    COMPANY_STORE_FILE,
+    CREATE_SEARCH_SQL,
+    CREATE_SUMMARY_SQL,
+    SEARCH_TABLE,
+    STORE_TABLES,
+    SUMMARY_TABLE,
+    active_sources_sql,
 )
 
 LOGGER = get_logger("cnpydge.sinks.duckdb")
@@ -28,6 +38,7 @@ class Mode(StrEnum):
 
     EXTERNAL_VIEWS = "external_views"
     PHYSICAL_TABLES = "physical_tables"
+    SERVING = "serving"
 
 
 DuckDbSinkMode = Mode
@@ -312,10 +323,13 @@ class DuckDbSink(DataSink):
             start = time.perf_counter()
             try:
                 with self._translating_errors("finalizar a carga"):
-                    if self._mode == Mode.PHYSICAL_TABLES:
-                        self._materialize_physical_tables(conn)
-                    self._refresh_active_establishments(conn)
-                    self._refresh_name_index(conn)
+                    if self._mode == Mode.SERVING:
+                        self._materialize_serving_base(conn)
+                    else:
+                        if self._mode == Mode.PHYSICAL_TABLES:
+                            self._materialize_physical_tables(conn)
+                        self._refresh_active_establishments(conn)
+                        self._refresh_name_index(conn)
                     conn.execute("COMMIT")
                 elapsed = max(time.perf_counter() - start, 1e-9)
                 total_rows = sum(self._table_rows.values())
@@ -390,14 +404,87 @@ class DuckDbSink(DataSink):
             return
         existing_type = str(row[0])
         quoted_table = _quote_identifier(table_name)
-        if self._mode == Mode.PHYSICAL_TABLES and existing_type == "VIEW":
+        if self._mode != Mode.EXTERNAL_VIEWS and existing_type == "VIEW":
             conn.execute(f"DROP VIEW {quoted_table}")
         elif self._mode == Mode.EXTERNAL_VIEWS and existing_type == "BASE TABLE":
             conn.execute(f"DROP TABLE {quoted_table}")
 
-    def _materialize_physical_tables(self, conn: Any) -> None:
+    def _materialize_serving_base(self, conn: Any) -> None:
+        """Monta o arquivo de fichas e, no banco, só a busca, o resumo e o índice de nomes."""
+        missing = [t for t in STORE_TABLES if t not in self._table_partitions]
+        if missing:
+            raise ValueError(
+                f"O modo serving exige também as tabelas: {', '.join(missing)}."
+            )
+        assert self._db_path is not None and self._spill_dir is not None
+        store_path = self._db_path.parent / COMPANY_STORE_FILE
+        if store_path.is_symlink():
+            raise ValueError(
+                f"Destino recusado por ser link simbólico: '{store_path}'."
+            )
+        # Sem isto a base nacional estoura o limite de memória; os ORDER BY continuam valendo.
+        conn.execute("SET preserve_insertion_order = false")
+        self._spill_dir.mkdir(exist_ok=True)
+
+        sources = {
+            t: f"read_parquet({_format_parquet_list(self._table_partitions[t])})"
+            for t in STORE_TABLES
+        }
+        start = time.perf_counter()
+        partial_store = self._spill_dir / COMPANY_STORE_FILE
+        companies = _core.write_company_store(
+            str(partial_store),
+            **{
+                t: [path.as_posix() for path in self._table_partitions[t]]
+                for t in STORE_TABLES
+            },
+        )
+        partial_store.replace(store_path)
+        LOGGER.info(
+            "%d fichas gravadas em %.3fs.", companies, time.perf_counter() - start
+        )
+
+        # Antes das temporárias: uma tabela do arquivo com o mesmo nome teria prioridade.
+        for relation in (
+            *STORE_TABLES,
+            _ACTIVE_TABLE,
+            SEARCH_TABLE,
+            SUMMARY_TABLE,
+            NAME_INDEX_TABLE,
+        ):
+            self._drop_persistent_relation(conn, relation)
+        for sql in active_sources_sql(sources):
+            self._run_step(conn, "selecionar ativas", sql)
+        self._run_step(conn, SEARCH_TABLE, CREATE_SEARCH_SQL)
+        self._run_step(conn, SUMMARY_TABLE, CREATE_SUMMARY_SQL)
+        self._run_step(
+            conn, NAME_INDEX_TABLE, create_name_index_sql(list(NAME_SOURCES))
+        )
+        self._materialize_physical_tables(conn, skip=tuple(STORE_TABLES))
+
+    def _drop_persistent_relation(self, conn: Any, name: str) -> None:
+        """Apaga do arquivo a tabela ou view deixada por outro modo, sem tocar nas temporárias."""
+        row = conn.execute(
+            "SELECT table_type FROM information_schema.tables "
+            "WHERE table_schema = 'main' AND table_catalog = current_database() "
+            "AND table_name = ?",
+            [name],
+        ).fetchone()
+        if row is not None:
+            kind = "VIEW" if row[0] == "VIEW" else "TABLE"
+            conn.execute(f"DROP {kind} main.{_quote_identifier(name)}")
+
+    def _run_step(self, conn: Any, name: str, sql: str) -> None:
+        """Executa um comando da montagem e registra quanto demorou."""
+        start = time.perf_counter()
+        conn.execute(sql)
+        LOGGER.info("Etapa '%s' concluída em %.3fs.", name, time.perf_counter() - start)
+
+    def _materialize_physical_tables(self, conn: Any, skip: Sequence[str] = ()) -> None:
         """Une todas as partições de cada tabela e grava ordenado pela chave primária natural."""
         for table_name, partitions in self._table_partitions.items():
+            if table_name in skip:
+                continue
             t0 = time.perf_counter()
             self._drop_conflicting_relation(conn, table_name)
             quoted_table = _quote_identifier(table_name)
@@ -460,7 +547,7 @@ class DuckDbSink(DataSink):
         if self._ingested_tables.isdisjoint(NAME_SOURCES):
             return
         conn.execute(f"DROP TABLE IF EXISTS {NAME_INDEX_TABLE}")
-        if self._mode != Mode.PHYSICAL_TABLES:
+        if self._mode == Mode.EXTERNAL_VIEWS:
             return
         available = {
             (row[0], row[1])

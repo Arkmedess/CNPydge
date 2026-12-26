@@ -7,12 +7,22 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+### Segurança
+- **CPF mascarado em razão social e nome fantasia:** a Receita publica o número completo de milhões de MEIs e empresários individuais. Ele agora sai como `***456789**`. Bases antigas precisam ser refeitas.
+
 ### Adicionado
+- **Modo `serving` (`--sink-mode serving`):** base enxuta para sites e APIs em servidores pequenos. O banco guarda só a busca de empresas ativas; a ficha completa de qualquer empresa fica em `fichas.bin`, lida em 0,3 ms com `cnpydge.query.open_company_store`. É o padrão de `scripts/run_monthly.py`; `--base physical_tables` mantém o anterior.
+- **Rodada mensal em Podman sem root:** arquivos do systemd em `deploy/podman` e guia em `docs/podman.md`.
+- **Simulação de uso (`benchmarks/run_usage_simulation.py`):** mostra latência, CPU e disco de cada tipo de consulta.
 - **Busca por nome (`cnpydge.query.search_by_name`):** encontra empresas por palavras da razão social ou do nome fantasia, usando a tabela `indice_nomes`, criada a cada carga em `PHYSICAL_TABLES`.
-- **Download em 4 conexões na esteira:** a Receita limita a velocidade de cada conexão. Arquivos com menos de 64 MB continuam em uma. Se ela recusar um pedido, a rodada segue em uma conexão até o fim, sem perder o que já veio. Em `download_file`, use `budget` e `expected_size`.
+- **Download em 4 conexões na esteira:** a Receita limita a velocidade de cada conexão. Arquivos com menos de 64 MB continuam em uma. Se ela recusar um pedido, o arquivo termina em uma conexão, sem perder o que já veio, e o paralelo volta depois de uma pausa que cresce a cada recusa. Em `download_file`, use `budget` e `expected_size`.
 - **Rodada mensal (`scripts/run_monthly.py`):** monta o mês mais recente completo, publica em `dados/atual` somente em caso de sucesso e mantém o mês anterior; exemplo de timer do systemd em `deploy/systemd`.
 - **Tabela `estabelecimentos_ativos`** no modo `PHYSICAL_TABLES`, ordenada para filtros por UF e atividade.
 - **`cnpydge.query.open_readonly`:** abre a base só para leitura, sem acesso externo, com 512MB e 1 thread.
+
+### Modificado
+- **ZIP convertido direto para Parquet:** o CSV não passa mais pelo disco, e o conteúdo é conferido pela soma de verificação do ZIP. O perfil `performance_batch_retain` e extratores próprios continuam extraindo.
+- **Rodada mensal exige 35 GB livres**, em vez de 80 GB.
 
 ### Corrigido
 - **Página de recusa da Receita apagava download parcial:** o firewall dela responde com HTML e código 200 quando há pedidos demais; agora isso é tratado como recusa, com novas tentativas espaçadas.

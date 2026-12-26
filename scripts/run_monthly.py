@@ -16,16 +16,19 @@ import shutil
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import httpx
 from cnpydge.logging import get_logger, setup_logging
 from cnpydge.network import RemoteFileMetadata, WebDavCrawler
 from cnpydge.network.rfb_source import RFB_WEBDAV_URL
 from cnpydge.pipeline.rfb_pipeline_orchestrator import RfbPipelineOrchestrator
-from cnpydge.query import open_readonly
+from cnpydge.query import open_company_store, open_readonly
 from cnpydge.sinks import DuckDbSink, Mode
+from cnpydge.sinks.duckdb_sink import DEFAULT_MEMORY_LIMIT
+from cnpydge.sinks.serving_base import COMPANY_STORE_FILE, STORE_TABLES
 
 LOGGER = get_logger("cnpydge.monthly")
 
@@ -46,6 +49,8 @@ EXPECTED_FILES: Final = frozenset(
 EXPECTED_TABLES: Final = tuple(name.lower() for name in _SPLIT_TABLES + _SINGLE_TABLES)
 CURRENT_LINK: Final = "atual"
 STATE_FILE: Final = "estado.json"
+# Limite do DuckDB; o processo inteiro usa um pouco mais.
+MEMORY_LIMITS: Final = {Mode.SERVING: "2GB", Mode.PHYSICAL_TABLES: DEFAULT_MEMORY_LIMIT}
 _BUILD_DIR_PATTERN: Final = re.compile(r"\d{4}-\d{2}(-r\d+)?")
 
 Lister = Callable[[], tuple[str, list[RemoteFileMetadata]]]
@@ -64,10 +69,16 @@ def list_latest_month() -> tuple[str, list[RemoteFileMetadata]]:
         return periods[0], crawler.catalog(period=periods[0])
 
 
-def build_database(build_dir: Path, period: str) -> None:
+def build_database(
+    build_dir: Path,
+    period: str,
+    mode: Mode = Mode.SERVING,
+    memory_limit: str | None = None,
+) -> None:
     """Roda a esteira completa na pasta do mês; partições já convertidas são reaproveitadas."""
     orchestrator = RfbPipelineOrchestrator(
-        output_directory=build_dir, sink=DuckDbSink(mode=Mode.PHYSICAL_TABLES)
+        output_directory=build_dir,
+        sink=DuckDbSink(mode=mode, memory_limit=memory_limit or MEMORY_LIMITS[mode]),
     )
     records = orchestrator.run_pipeline(
         base_url=os.getenv("CNPYDGE_WEBDAV_URL") or RFB_WEBDAV_URL
@@ -122,11 +133,32 @@ def _next_build_name(period: str, current: str | None) -> str:
 
 
 def _verify_database(build_dir: Path) -> None:
+    store_path = build_dir / COMPANY_STORE_FILE
+    expected = set(EXPECTED_TABLES)
+    if store_path.is_file():
+        expected = expected - set(STORE_TABLES) | {"busca", "resumo", "indice_nomes"}
     with open_readonly(build_dir / "cnpj.duckdb") as conn:
         tables = {row[0] for row in conn.execute("SHOW TABLES").fetchall()}
-    missing = sorted(set(EXPECTED_TABLES) - tables)
-    if missing:
-        raise RuntimeError(f"Base incompleta, faltam as tabelas: {', '.join(missing)}.")
+        missing = sorted(expected - tables)
+        if missing:
+            raise RuntimeError(
+                f"Base incompleta, faltam as tabelas: {', '.join(missing)}."
+            )
+        if store_path.is_file():
+            _verify_store(conn, store_path)
+
+
+def _verify_store(conn: Any, store_path: Path) -> None:
+    """Confere se empresas sorteadas da busca têm ficha."""
+    store = open_company_store(store_path)
+    sample = conn.execute(
+        "SELECT cnpj_basico FROM busca USING SAMPLE 1000 ROWS"
+    ).fetchall()
+    absent = sum(store.get(cnpj) is None for (cnpj,) in sample)
+    if not sample or absent:
+        raise RuntimeError(
+            f"Arquivo de fichas incompleto: {absent} de {len(sample)} empresas sem ficha."
+        )
 
 
 def _publish(data_dir: Path, name: str) -> None:
@@ -197,19 +229,33 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     list_latest: Lister = list_latest_month,
-    build: Builder = build_database,
+    build: Builder | None = None,
 ) -> int:
     """Executa uma checagem e, quando cabível, a rodada completa."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("dados"))
-    parser.add_argument("--min-free-gb", type=float, default=80.0)
+    parser.add_argument("--min-free-gb", type=float, default=35.0)
     parser.add_argument(
         "--now", action="store_true", help="não esperar a segunda checagem"
     )
     parser.add_argument(
         "--check-only", action="store_true", help="só verificar a origem"
     )
+    parser.add_argument(
+        "--base",
+        choices=[Mode.SERVING.value, Mode.PHYSICAL_TABLES.value],
+        default=Mode.SERVING.value,
+        help="serving: busca de ativas no banco e fichas em arquivo próprio; "
+        "physical_tables: tudo no banco",
+    )
+    parser.add_argument(
+        "--memory-limit",
+        help="memória do DuckDB; padrão de 2GB em serving e 5GB em physical_tables",
+    )
     args = parser.parse_args(argv)
+    build = build or partial(
+        build_database, mode=Mode(args.base), memory_limit=args.memory_limit
+    )
     setup_logging(level=logging.INFO)
 
     previous_umask = os.umask(0o077)

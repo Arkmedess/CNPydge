@@ -44,9 +44,27 @@ class Segment:
 
 @dataclass(slots=True)
 class ConnectionBudget:
-    """Conexões permitidas por arquivo; cai para uma, e assim fica, quando a origem recusa."""
+    """Conexões permitidas por arquivo.
+
+    Quando a origem recusa, os próximos arquivos grandes vão em uma conexão: primeiro um, e o
+    dobro a cada nova recusa. As recusas são passageiras, mas insistir logo as prolonga.
+    """
 
     connections: int = 1
+    _resting: int = 0
+    _next_rest: int = 1
+
+    def refuse(self) -> None:
+        """Registra uma recusa e define quantos arquivos esperar."""
+        self._resting = self._next_rest
+        self._next_rest *= 2
+
+    def take_turn(self) -> bool:
+        """Diz se o próximo arquivo pode usar várias conexões, descontando a espera."""
+        if self._resting == 0:
+            return True
+        self._resting -= 1
+        return False
 
 
 def plan_segments(
@@ -98,6 +116,8 @@ class ParallelDownload:
         """Preenche `part_path` em paralelo; False indica que falta concluir com uma conexão."""
         offset = part_path.stat().st_size if part_path.is_file() else 0
         segments = plan_segments(dest_path, offset, self._size, budget.connections)
+        if segments and not budget.take_turn():
+            segments = []
         self._discard_leftovers(dest_path, part_path, keep={s.path for s in segments})
         if not segments:
             return False
@@ -112,7 +132,7 @@ class ParallelDownload:
                 failure,
             )
             if isinstance(failure, NetworkPayloadError | httpx.HTTPStatusError):
-                budget.connections = 1
+                budget.refuse()
             failure = self._run(segments, workers=1)
         _join_contiguous(segments, part_path)
         self._discard_leftovers(dest_path, part_path, keep=set())
@@ -172,8 +192,11 @@ class ParallelDownload:
                 != f"bytes {start}-{segment.end}/{self._size}"
                 or not self._is_same_version(response.headers.get("ETag"))
             ):
+                received = response.headers.get("Content-Type", "tipo não informado")
                 raise NetworkPayloadError(
-                    "A origem não devolveu a parte pedida.", recoverable=insist
+                    "A origem não devolveu a parte pedida "
+                    f"(HTTP {response.status_code}, {received}).",
+                    recoverable=insist,
                 )
             with segment.path.open("ab") as handle:
                 for chunk in response.iter_bytes(self._chunk_size):

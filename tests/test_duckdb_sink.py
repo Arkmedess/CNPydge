@@ -502,7 +502,7 @@ def test_corrupted_parquet_raises_runtime_error(tmp_path: Path, mode: Mode) -> N
     sink.rollback()
 
 
-@pytest.mark.parametrize("sink_mode", list(Mode))
+@pytest.mark.parametrize("sink_mode", [Mode.EXTERNAL_VIEWS, Mode.PHYSICAL_TABLES])
 def test_partial_rerun_keeps_previously_loaded_partitions(
     tmp_path: Path, sample_empresa_csv_content: str, sink_mode: Mode
 ) -> None:

@@ -25,6 +25,12 @@ pub enum ConvertErr {
     /// Identificador de entidade não suportado pelo conversor.
     #[error("Tabela não suportada: {0}")]
     UnsupportedTable(String),
+    /// Conteúdo do ZIP diverge do tamanho ou da soma de verificação declarados.
+    #[error("ZIP corrompido: {0}")]
+    CorruptedZip(&'static str),
+    /// Fonte ou arquivo de fichas fora do formato esperado.
+    #[error("Fichas: {0}")]
+    InvalidFicha(&'static str),
 }
 
 /// Contrato declarativo para definição de esquemas e montagem colunar de tabelas da RFB.
@@ -179,38 +185,69 @@ pub(crate) fn to_parquet_windowed<P1: AsRef<Path>, P2: AsRef<Path>>(
     let boundaries: Vec<(usize, usize)> = reader.chunk_boundaries(total_chunks);
     let dst_path: &Path = dst.as_ref();
 
-    let mut writer: Option<ArrowWriter<File>> = None;
-    let mut total_rows: usize = 0;
-
+    let mut output = ParquetOutput::new(dst_path, kind);
     for window in boundaries.chunks(num_threads) {
-        let wave_batches: Vec<RecordBatch> = window
-            .par_iter()
-            .filter_map(|&(start, end)| kind.build_batch(&bytes[start..end]).transpose())
-            .collect::<Result<Vec<RecordBatch>, ConvertErr>>()?;
+        let slices: Vec<&[u8]> = window
+            .iter()
+            .map(|&(start, end)| &bytes[start..end])
+            .collect();
+        output.write_slices(&slices)?;
+    }
+    output.close()
+}
 
-        for batch in &wave_batches {
-            if batch.num_rows() == 0 {
-                continue;
-            }
-            if writer.is_none() {
-                let file: File = File::create(dst_path)?;
-                let props: WriterProperties = WriterProperties::builder()
-                    .set_compression(Compression::SNAPPY)
-                    .build();
-                writer = Some(ArrowWriter::try_new(file, kind.schema(), Some(props))?);
-            }
-            if let Some(active_writer) = writer.as_mut() {
-                active_writer.write(batch)?;
-            }
-            total_rows += batch.num_rows();
+/// Arquivo Parquet de destino, criado só quando surge a primeira linha válida.
+pub(crate) struct ParquetOutput<'a> {
+    destino: &'a Path,
+    kind: TableKind,
+    writer: Option<ArrowWriter<File>>,
+    total_rows: usize,
+}
+
+impl<'a> ParquetOutput<'a> {
+    pub(crate) fn new(destino: &'a Path, kind: TableKind) -> Self {
+        Self {
+            destino,
+            kind,
+            writer: None,
+            total_rows: 0,
         }
     }
 
-    if let Some(active_writer) = writer {
-        active_writer.close()?;
+    /// Interpreta as fatias em paralelo e grava os lotes na ordem de entrada.
+    pub(crate) fn write_slices<S: AsRef<[u8]> + Sync>(
+        &mut self,
+        slices: &[S],
+    ) -> Result<(), ConvertErr> {
+        let batches: Vec<RecordBatch> = slices
+            .par_iter()
+            .filter_map(|slice| self.kind.build_batch(slice.as_ref()).transpose())
+            .collect::<Result<Vec<RecordBatch>, ConvertErr>>()?;
+        for batch in batches.iter().filter(|batch| batch.num_rows() > 0) {
+            self.writer()?.write(batch)?;
+            self.total_rows += batch.num_rows();
+        }
+        Ok(())
     }
 
-    Ok(total_rows)
+    /// Finaliza o arquivo e retorna o total de linhas gravadas.
+    pub(crate) fn close(self) -> Result<usize, ConvertErr> {
+        if let Some(writer) = self.writer {
+            writer.close()?;
+        }
+        Ok(self.total_rows)
+    }
+
+    fn writer(&mut self) -> Result<&mut ArrowWriter<File>, ConvertErr> {
+        if self.writer.is_none() {
+            let props: WriterProperties = WriterProperties::builder()
+                .set_compression(Compression::SNAPPY)
+                .build();
+            let file: File = File::create(self.destino)?;
+            self.writer = Some(ArrowWriter::try_new(file, self.kind.schema(), Some(props))?);
+        }
+        Ok(self.writer.as_mut().expect("writer criado acima"))
+    }
 }
 
 #[cfg(test)]

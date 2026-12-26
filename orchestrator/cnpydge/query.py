@@ -1,8 +1,10 @@
 """Abertura do banco para consultas: somente leitura, sem acesso externo e de baixo consumo."""
 
+import json
 from pathlib import Path
 from typing import Any
 
+from cnpydge import _core
 from cnpydge.sinks.duckdb_sink import _load_duckdb
 from cnpydge.sinks.name_index import NAME_INDEX_TABLE, name_words_sql
 
@@ -37,13 +39,36 @@ def open_readonly(
     )
 
 
+def open_company_store(store_path: str | Path) -> _core.CompanyStore:
+    """Abre o arquivo de fichas (`fichas.bin`) gerado no modo `serving`.
+
+    `get(cnpj_basico)` devolve a ficha em JSON, pronta para responder, ou `None`. Uma única
+    instância atende várias threads.
+    """
+    path = Path(store_path).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Arquivo de fichas não encontrado: '{path}'.")
+    return _core.CompanyStore(str(path))
+
+
+def _company_name(store: _core.CompanyStore, cnpj_basico: str) -> str:
+    record = store.get(cnpj_basico)
+    return "" if record is None else json.loads(record).get("razao_social", "")
+
+
 def search_by_name(
-    conn: Any, text: str, *, limit: int = 50
+    conn: Any,
+    text: str,
+    *,
+    limit: int = 50,
+    store: _core.CompanyStore | None = None,
 ) -> list[tuple[str, str, str]]:
     """Busca empresas com um nome (razão social ou fantasia) que contém todas as palavras.
 
     Ignora acentos, maiúsculas, números soltos e palavras muito comuns, como LTDA. A última
     palavra vale também como começo de palavra: "PADAR" encontra "PADARIA".
+
+    No modo `serving`, passe `store`: as razões sociais vêm do arquivo de fichas.
 
     Returns:
         Até `limit` trios (cnpj_basico, cnpj_ordem, razao_social), uma linha por empresa.
@@ -69,6 +94,8 @@ def search_by_name(
     ).fetchall()
     if not found:
         return []
+    if store is not None:
+        return [(cnpj, branch, _company_name(store, cnpj)) for cnpj, branch in found]
     # Lista literal, e não subconsulta: só assim o DuckDB pula os blocos sem esses CNPJs.
     placeholders = ", ".join("?" * len(found))
     company_names = dict(

@@ -1,0 +1,24 @@
+# Rodada mensal em Podman sem root (Quadlet). Instalação em docs/podman.md.
+[Unit]
+Description=Atualização mensal da base CNPJ (CNPydge)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=localhost/cnpydge:latest
+ContainerName=cnpydge-mensal
+Entrypoint=python
+Exec=/app/scripts/run_monthly.py --data-dir /app/data
+Volume=%h/cnpydge-dados:/app/data:Z
+# Os arquivos gerados pertencem ao seu usuário, e não a um UID interno do contêiner.
+UserNS=keep-id:uid=10001,gid=10001
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+PodmanArgs=--memory=4g --memory-swap=4g --cpus=2
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=6h

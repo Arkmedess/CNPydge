@@ -64,3 +64,28 @@ def zip_to_parquet(
     Raises:
         RuntimeError: Se o conteúdo divergir do declarado ou a conversão falhar.
     """
+
+def write_company_store(
+    dst: str,
+    *,
+    empresas: list[str],
+    estabelecimentos: list[str],
+    socios: list[str],
+    simples: list[str],
+) -> int:
+    """Cria o arquivo de fichas a partir dos Parquets das quatro tabelas, em qualquer ordem.
+
+    Returns:
+        Total de empresas gravadas.
+
+    Raises:
+        RuntimeError: Se uma fonte faltar, tiver CNPJ inválido ou a escrita falhar.
+    """
+
+class CompanyStore:
+    """Leitura direta de fichas por CNPJ básico, segura para várias threads."""
+
+    def __init__(self, path: str) -> None: ...
+    def __len__(self) -> int: ...
+    def get(self, cnpj_basico: str) -> bytes | None:
+        """Retorna a ficha em JSON (UTF-8) ou `None` se a empresa não existir."""

@@ -9,6 +9,8 @@ pub mod converter;
 pub mod dominio;
 pub mod empresa;
 pub mod estabelecimento;
+pub mod ficha;
+pub mod ficha_montagem;
 pub mod reader;
 pub mod simples;
 pub mod socio;
@@ -16,9 +18,12 @@ pub mod util;
 pub mod zip_stream;
 
 use converter::TableKind;
+use ficha::Fichas;
+use ficha_montagem::{Fontes, write_fichas};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use std::path::Path;
+use pyo3::types::PyBytes;
+use std::path::{Path, PathBuf};
 use zip_stream::ZipMember;
 
 /// Retorna a versão semântica do motor nativo compilado em Rust.
@@ -100,11 +105,71 @@ fn zip_to_parquet(
     .map_err(|e| PyRuntimeError::new_err(e.to_string()))
 }
 
+/// Cria o arquivo de fichas a partir dos Parquets das quatro tabelas, em qualquer ordem.
+///
+/// ### Retorno
+/// Total de empresas gravadas.
+///
+/// ### Erros
+/// Lança `PyRuntimeError` se uma fonte faltar, tiver CNPJ inválido ou a escrita falhar.
+#[pyfunction]
+#[pyo3(signature = (dst, *, empresas, estabelecimentos, socios, simples))]
+fn write_company_store(
+    py: Python<'_>,
+    dst: PathBuf,
+    empresas: Vec<PathBuf>,
+    estabelecimentos: Vec<PathBuf>,
+    socios: Vec<PathBuf>,
+    simples: Vec<PathBuf>,
+) -> PyResult<u64> {
+    let fontes = Fontes {
+        empresas,
+        estabelecimentos,
+        socios,
+        simples,
+    };
+    py.allow_threads(|| write_fichas(&fontes, &dst))
+        .map_err(|e| PyRuntimeError::new_err(e.to_string()))
+}
+
+/// Leitura direta de fichas por CNPJ básico, segura para várias threads.
+#[pyclass(frozen)]
+struct CompanyStore {
+    fichas: Fichas,
+}
+
+#[pymethods]
+impl CompanyStore {
+    #[new]
+    fn new(path: &str) -> PyResult<Self> {
+        Fichas::open(Path::new(path))
+            .map(|fichas| Self { fichas })
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))
+    }
+
+    fn __len__(&self) -> usize {
+        usize::try_from(self.fichas.len()).unwrap_or(usize::MAX)
+    }
+
+    /// Retorna a ficha em JSON (UTF-8) ou `None` se a empresa não existir.
+    fn get<'py>(
+        &self,
+        py: Python<'py>,
+        cnpj_basico: &str,
+    ) -> PyResult<Option<Bound<'py, PyBytes>>> {
+        py.allow_threads(|| self.fichas.get(cnpj_basico.as_bytes()))
+            .map(|ficha| ficha.map(|json| PyBytes::new_bound(py, &json)))
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))
+    }
+}
+
 /// Ponto de entrada e registro de funções do módulo nativo CPython (`cnpydge._core`).
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(to_parquet, m)?)?;
     m.add_function(wrap_pyfunction!(zip_to_parquet, m)?)?;
+    m.add_function(wrap_pyfunction!(write_company_store, m)?)?;
+    m.add_class::<CompanyStore>()?;
     Ok(())
 }

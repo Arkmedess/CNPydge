@@ -28,6 +28,9 @@ pub enum ConvertErr {
     /// Conteúdo do ZIP diverge do tamanho ou da soma de verificação declarados.
     #[error("ZIP corrompido: {0}")]
     CorruptedZip(&'static str),
+    /// Fonte ou arquivo de fichas fora do formato esperado.
+    #[error("Fichas: {0}")]
+    InvalidFicha(&'static str),
 }
 
 /// Contrato declarativo para definição de esquemas e montagem colunar de tabelas da RFB.

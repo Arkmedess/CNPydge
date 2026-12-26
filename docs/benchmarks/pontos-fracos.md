@@ -111,15 +111,23 @@ Mesmos 37 Parquets de 2026-12, com 2 CPUs, teto de 3 GB no processo e `2GB` no D
 
 A primeira versão ordenava as tabelas no DuckDB antes de gravar as fichas: 27 GB de disco, 4,6 GB de memória e 11 GB de fichas. As 573 mil fichas sorteadas das duas versões são idênticas.
 
+### 1.7 Mês completo em Podman sem root
+
+`scripts/run_monthly.py` no contêiner, com 2 CPUs e 4 GB, sistema de arquivos somente leitura e download em até 4 conexões: 20 min 9 s, contados a partir do quinto arquivo, porque a rodada foi interrompida de propósito e retomada.
+
+- Download e conversão levaram cerca de 11 min; a montagem da base, 9 min.
+- A origem recusou o paralelo uma vez; o arquivo terminou em uma conexão e os seguintes voltaram ao normal.
+- O pico foi de 27 GB na pasta de dados, com 17 GB no final. O uso de memória encostou nos 4 GB por causa do cache de disco, sem nenhum processo encerrado.
+- Nenhum CPF completo restou em razão social ou nome fantasia (eram 18.641.344 e 14.791).
+
 ---
 
 ## 2. O Que NÃO Foi Medido
 
-1. **Rodada mensal completa com o download em 4 conexões**, incluindo se a origem a bloqueia.
-2. **Servidor alugado:** os limites de CPU e memória foram simulados nesta máquina; o disco e a rede de uma VPS não foram medidos.
-3. **Cache frio do sistema operacional (`drop_caches`):** as medições rodaram sem limpar o *page cache* do kernel Linux (operação que exige privilégio `root`), portanto leituras logo após a geração dos Parquets se beneficiam de páginas quentes em RAM.
-4. **Consultas com `JOIN` entre tabelas (`estabelecimentos JOIN empresas JOIN socios JOIN simples`) e concorrência:** não foram medidas junções multi-tabela nem leituras concorrentes de múltiplos clientes analíticos sobre o mesmo `.duckdb`.
-5. **Outros sistemas de arquivos e plataformas:** não foram medidos discos magnéticos (HDD), volumes em rede (NFS/SMB), containers com I/O limitado ou Windows/macOS.
+1. **Servidor alugado:** os limites de CPU e memória foram simulados nesta máquina; o disco e a rede de uma VPS não foram medidos.
+2. **Cache frio do sistema operacional (`drop_caches`):** as medições rodaram sem limpar o *page cache* do kernel Linux (operação que exige privilégio `root`), portanto leituras logo após a geração dos Parquets se beneficiam de páginas quentes em RAM.
+3. **Consultas com `JOIN` entre tabelas (`estabelecimentos JOIN empresas JOIN socios JOIN simples`) e concorrência:** não foram medidas junções multi-tabela nem leituras concorrentes de múltiplos clientes analíticos sobre o mesmo `.duckdb`.
+4. **Outros sistemas de arquivos e plataformas:** não foram medidos discos magnéticos (HDD), volumes em rede (NFS/SMB), containers com I/O limitado ou Windows/macOS.
 
 ---
 

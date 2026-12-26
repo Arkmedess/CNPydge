@@ -13,10 +13,13 @@ pub mod reader;
 pub mod simples;
 pub mod socio;
 pub mod util;
+pub mod zip_stream;
 
 use converter::TableKind;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
+use std::path::Path;
+use zip_stream::ZipMember;
 
 /// Retorna a versão semântica do motor nativo compilado em Rust.
 ///
@@ -59,10 +62,49 @@ fn to_parquet(py: Python<'_>, src: &str, dst: &str, kind: Option<&str>) -> PyRes
     })
 }
 
+/// Converte o único membro de um ZIP para Parquet, sem CSV em disco e sem o GIL.
+///
+/// ### Parâmetros
+/// - `src`, `dst`: Caminhos do ZIP de origem e do Parquet de destino.
+/// - `kind`: Nome da tabela do CNPJ.
+/// - `header_offset`, `compressed_size`, `uncompressed_size`, `crc32`, `deflated`: Dados do membro,
+///   lidos do diretório central do ZIP e validados por quem chama.
+///
+/// ### Erros
+/// Lança `PyRuntimeError` se o conteúdo divergir do declarado ou a conversão falhar.
+#[pyfunction]
+#[pyo3(signature = (src, dst, kind, *, header_offset, compressed_size, uncompressed_size, crc32, deflated))]
+#[allow(clippy::too_many_arguments)]
+fn zip_to_parquet(
+    py: Python<'_>,
+    src: &str,
+    dst: &str,
+    kind: &str,
+    header_offset: u64,
+    compressed_size: u64,
+    uncompressed_size: u64,
+    crc32: u32,
+    deflated: bool,
+) -> PyResult<usize> {
+    let member = ZipMember {
+        header_offset,
+        compressed_size,
+        uncompressed_size,
+        crc32,
+        deflated,
+    };
+    py.allow_threads(|| {
+        let table_kind = TableKind::parse(kind)?;
+        zip_stream::zip_to_parquet(Path::new(src), Path::new(dst), table_kind, member)
+    })
+    .map_err(|e| PyRuntimeError::new_err(e.to_string()))
+}
+
 /// Ponto de entrada e registro de funções do módulo nativo CPython (`cnpydge._core`).
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(to_parquet, m)?)?;
+    m.add_function(wrap_pyfunction!(zip_to_parquet, m)?)?;
     Ok(())
 }

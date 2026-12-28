@@ -155,6 +155,11 @@ cnpydge --log-format json run --output-dir ./dados_parquet --tables estabelecime
 # 4. Converter CSV local avulso e inspecionar/auditar o manifesto catalog.json gerado
 cnpydge convert ./Empresas0.csv ./empresas0.parquet --kind empresas
 cnpydge inspect ./dados_parquet --verify-checksums
+
+# 5. Com uma base do modo serving: API HTTP, cópia na nuvem e mudanças entre meses
+cnpydge serve ./dados/atual
+cnpydge upload ./dados/atual s3://meu-bucket/cnpj
+cnpydge compare ./dados/2026-11 ./dados/2026-12 --output mudancas.parquet
 ```
 
 ### 2. Contêiner Docker & Compose
@@ -173,7 +178,7 @@ cp .env.example .env
 docker compose up
 ```
 
-Com Podman, sem root e com atualização mensal automática: [docs/podman.md](docs/podman.md).
+Com Podman, sem root e com atualização mensal automática: [docs/podman.md](docs/podman.md). Avisos de falha, cópia em S3/R2, API HTTP e mudanças entre meses: [docs/operacao.md](docs/operacao.md).
 
 ### 3. Uso Programático em Python
 

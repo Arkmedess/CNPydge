@@ -2,6 +2,18 @@
 
 Tudo aqui é opcional. Sem as variáveis e opções abaixo, a rodada mensal só publica a base na pasta local.
 
+## Atualizar à mão
+
+Sem nenhum agendamento, um comando faz a rodada inteira, com teto de 4 GB de memória e 2 CPUs:
+
+```bash
+uv sync && uv run --with maturin maturin develop --release   # só na primeira vez e após atualizar o código
+scripts/atualizar_base.sh --check-only                       # só diz se há mês novo
+scripts/atualizar_base.sh                                    # baixa e publica, se houver
+```
+
+Se o mês já estiver publicado, ele termina em segundos sem baixar nada. Os Parquets são apagados no fim.
+
 ## Avisos
 
 Defina `CNPYDGE_ALERT_URL` com um endereço HTTP que aceite `POST` em JSON. O aviso sai quando a rodada falha (`failed`) e quando a base publicada passa de 45 dias (`stale`, ajustável com `--max-age-days`), uma vez por checagem enquanto o problema durar.

@@ -11,6 +11,7 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - **CPF mascarado em razão social e nome fantasia:** a Receita publica o número completo de milhões de MEIs e empresários individuais. Ele agora sai como `***456789**`. Bases antigas precisam ser refeitas.
 
 ### Adicionado
+- **`scripts/atualizar_base.sh`:** atualização da base à mão, com teto de memória e CPU e sem agendamento.
 - **API HTTP (`cnpydge serve`):** ficha por CNPJ, filtros com paginação, busca por nome e tabelas de códigos, somente leitura. Acompanha a troca de mês sem reiniciar e só aceita conexões de fora com `CNPYDGE_API_KEY`. Extra `cnpydge[server]`.
 - **Mudanças entre meses (`cnpydge compare` e rodada mensal):** Parquet com cada campo alterado, valor anterior e novo, e resumo em JSON.
 - **Cópia em S3, Cloudflare R2 ou MinIO (`cnpydge upload`, `CNPYDGE_S3_URL`):** envio em partes, retomável, com ponteiro trocado só no fim. Extra `cnpydge[s3]`.

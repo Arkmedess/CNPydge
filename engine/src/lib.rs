@@ -11,6 +11,7 @@ pub mod empresa;
 pub mod estabelecimento;
 pub mod ficha;
 pub mod ficha_montagem;
+pub mod mudancas;
 pub mod reader;
 pub mod simples;
 pub mod socio;
@@ -18,11 +19,13 @@ pub mod util;
 pub mod zip_stream;
 
 use converter::TableKind;
-use ficha::Fichas;
+use ficha::{Fichas, TABELAS};
 use ficha_montagem::{Fontes, write_fichas};
+use mudancas::{Tipo, compare_fichas};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use zip_stream::ZipMember;
 
@@ -132,6 +135,33 @@ fn write_company_store(
         .map_err(|e| PyRuntimeError::new_err(e.to_string()))
 }
 
+/// Compara os arquivos de fichas de dois meses e grava as mudanças em Parquet.
+///
+/// ### Retorno
+/// Linhas incluídas, alteradas e removidas por tabela.
+///
+/// ### Erros
+/// Lança `PyRuntimeError` se um arquivo estiver corrompido ou a escrita falhar.
+#[pyfunction]
+fn compare_company_stores(
+    py: Python<'_>,
+    old: PathBuf,
+    new: PathBuf,
+    dst: PathBuf,
+) -> PyResult<BTreeMap<&'static str, BTreeMap<&'static str, u64>>> {
+    let contagens = py
+        .allow_threads(|| compare_fichas(&old, &new, &dst))
+        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    let por_tipo = |totais: [u64; 3]| {
+        Tipo::TODOS
+            .map(Tipo::name)
+            .into_iter()
+            .zip(totais)
+            .collect()
+    };
+    Ok(TABELAS.into_iter().zip(contagens.map(por_tipo)).collect())
+}
+
 /// Leitura direta de fichas por CNPJ básico, segura para várias threads.
 #[pyclass(frozen)]
 struct CompanyStore {
@@ -170,6 +200,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(to_parquet, m)?)?;
     m.add_function(wrap_pyfunction!(zip_to_parquet, m)?)?;
     m.add_function(wrap_pyfunction!(write_company_store, m)?)?;
+    m.add_function(wrap_pyfunction!(compare_company_stores, m)?)?;
     m.add_class::<CompanyStore>()?;
     Ok(())
 }

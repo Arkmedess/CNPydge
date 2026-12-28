@@ -288,6 +288,58 @@ impl Fichas {
             .ok_or(ConvertErr::InvalidFicha("bloco de fichas corrompido"))
     }
 
+    /// Nomes dos campos de cada tabela, na ordem dos bytes que os representam.
+    pub(crate) fn field_names(&self) -> Campos {
+        self.rotulos.each_ref().map(|rotulos| {
+            let nome = |r: &Vec<u8>| String::from_utf8_lossy(&r[1..r.len() - 2]).into_owned();
+            rotulos.iter().map(nome).collect()
+        })
+    }
+
+    /// Divide o arquivo em faixas de CNPJ, a primeira e a última sem limite externo.
+    pub(crate) fn key_ranges(
+        &self,
+        blocos_por_faixa: usize,
+    ) -> Vec<(Option<Chave>, Option<Chave>)> {
+        let cortes: Vec<Option<Chave>> = (blocos_por_faixa..self.blocos)
+            .step_by(blocos_por_faixa)
+            .filter_map(|i| self.entry(i)[..TAMANHO_CHAVE].try_into().ok())
+            .map(Some)
+            .collect();
+        let inicios = std::iter::once(None).chain(cortes.iter().copied());
+        inicios.zip(cortes.iter().copied().chain([None])).collect()
+    }
+
+    /// Descomprime os blocos que podem ter empresas de `de` (inclusive) até `ate` (exclusive).
+    ///
+    /// ### Erros
+    /// Retorna `ConvertErr` se algum bloco estiver corrompido.
+    pub(crate) fn read_range(
+        &self,
+        de: Option<Chave>,
+        ate: Option<Chave>,
+    ) -> Result<Faixa, ConvertErr> {
+        let inicio = de.and_then(|chave| self.find_block(chave)).unwrap_or(0);
+        let fim = ate.map_or(self.blocos, |chave| {
+            self.find_block(chave).map_or(0, |ultimo| ultimo + 1)
+        });
+        // A leitura em ordem compensa adiantar o disco, ao contrário das consultas avulsas.
+        #[cfg(unix)]
+        if let (Some(primeiro), Some(ultimo)) = (self.block_offset(inicio), self.block_offset(fim))
+            && primeiro < ultimo
+            && ultimo <= self.mapa.len()
+        {
+            let _ = self
+                .mapa
+                .advise_range(memmap2::Advice::WillNeed, primeiro, ultimo - primeiro);
+        }
+        (inicio..fim)
+            .map(|i| self.read_block(i).filter(|dados| is_well_formed(dados)))
+            .collect::<Option<Vec<_>>>()
+            .map(Faixa)
+            .ok_or(ConvertErr::InvalidFicha("bloco de fichas corrompido"))
+    }
+
     /// Posição do último bloco cuja primeira chave não passa da procurada.
     fn find_block(&self, chave: Chave) -> Option<usize> {
         let (mut inicio, mut fim) = (0, self.blocos);
@@ -330,7 +382,7 @@ impl Fichas {
             .ok()
     }
 
-    fn to_json(&self, chave: Chave, dados: &[u8]) -> Vec<u8> {
+    pub(crate) fn to_json(&self, chave: Chave, dados: &[u8]) -> Vec<u8> {
         let [empresas, estabelecimentos, socios, simples] = split_rows(dados);
         let mut json = Vec::with_capacity(dados.len() * 3);
         json.extend_from_slice(b"{\"cnpj_basico\":\"");
@@ -353,6 +405,14 @@ impl Fichas {
             self.write_fields(&mut json, 3, linha);
             json.push(b'}');
         }
+        json.push(b'}');
+        json
+    }
+
+    /// Uma linha de uma tabela como objeto JSON.
+    pub(crate) fn row_to_json(&self, tabela: usize, linha: &[u8]) -> Vec<u8> {
+        let mut json = vec![b'{'];
+        self.write_fields(&mut json, tabela, linha);
         json.push(b'}');
         json
     }
@@ -384,7 +444,7 @@ fn parse_labels(campos: &[u8]) -> Option<[Vec<Vec<u8>>; TABELAS.len()]> {
 }
 
 /// Separa as linhas por tabela, já sem a marca do começo.
-fn split_rows(dados: &[u8]) -> [Vec<&[u8]>; TABELAS.len()] {
+pub(crate) fn split_rows(dados: &[u8]) -> [Vec<&[u8]>; TABELAS.len()] {
     let mut linhas: [Vec<&[u8]>; TABELAS.len()] = Default::default();
     let marca = |byte: &u8| (MARCA_LINHA..=ULTIMA_MARCA).contains(byte);
     let mut resto = dados;
@@ -396,6 +456,54 @@ fn split_rows(dados: &[u8]) -> [Vec<&[u8]>; TABELAS.len()] {
         resto = &depois[fim..];
     }
     linhas
+}
+
+/// Separa uma linha em pares de byte do campo e valor.
+pub(crate) fn split_fields(linha: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+    let campo = |byte: &u8| (1..=MAXIMO_CAMPOS as u8).contains(byte);
+    let mut resto = linha;
+    std::iter::from_fn(move || {
+        let (&byte, depois) = resto.split_first()?;
+        let fim = depois.iter().position(campo).unwrap_or(depois.len());
+        resto = &depois[fim..];
+        Some((byte, &depois[..fim]))
+    })
+}
+
+/// Blocos vizinhos já descomprimidos.
+pub(crate) struct Faixa(Vec<Vec<u8>>);
+
+impl Faixa {
+    /// Empresas da faixa, em ordem de CNPJ.
+    pub(crate) fn records(
+        &self,
+        de: Option<Chave>,
+        ate: Option<Chave>,
+    ) -> impl Iterator<Item = (Chave, &[u8])> {
+        self.0
+            .iter()
+            .flat_map(|dados| split_records(dados))
+            .skip_while(move |(chave, _)| de.is_some_and(|de| *chave < de))
+            .take_while(move |(chave, _)| ate.is_none_or(|ate| *chave < ate))
+    }
+}
+
+fn split_records(mut dados: &[u8]) -> impl Iterator<Item = (Chave, &[u8])> {
+    const CABECALHO: usize = TAMANHO_CHAVE + 4;
+    std::iter::from_fn(move || {
+        let chave = dados.get(..TAMANHO_CHAVE)?.try_into().ok()?;
+        let fim = CABECALHO + read_u32(dados, TAMANHO_CHAVE)? as usize;
+        let ficha = dados.get(CABECALHO..fim)?;
+        dados = &dados[fim..];
+        Some((chave, ficha))
+    })
+}
+
+fn is_well_formed(dados: &[u8]) -> bool {
+    let lido: usize = split_records(dados)
+        .map(|(_, ficha)| TAMANHO_CHAVE + 4 + ficha.len())
+        .sum();
+    lido == dados.len()
 }
 
 /// Procura a empresa no bloco. `None` indica bloco malformado; `Some(None)`, empresa ausente.

@@ -82,6 +82,16 @@ def write_company_store(
         RuntimeError: Se uma fonte faltar, tiver CNPJ inválido ou a escrita falhar.
     """
 
+def compare_company_stores(old: str, new: str, dst: str) -> dict[str, dict[str, int]]:
+    """Compara os arquivos de fichas de dois meses e grava as mudanças em Parquet.
+
+    Returns:
+        Por tabela, o número de linhas incluídas, alteradas e removidas.
+
+    Raises:
+        RuntimeError: Se um arquivo estiver corrompido ou a escrita falhar.
+    """
+
 class CompanyStore:
     """Leitura direta de fichas por CNPJ básico, segura para várias threads."""
 

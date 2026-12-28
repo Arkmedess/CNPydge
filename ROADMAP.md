@@ -78,16 +78,16 @@ v0.1.0 (Fundação & Motor Rust Zero-Copy)
 #### Bloco 1 — Sinks Analíticos de Alta Vazão & Profiling Empírico em Larga Escala
 - [x] **#12** - `feat(sinks): implementar contrato abstrato DataSink (SPI) e conector analítico para DuckDB`
 - [ ] **#13** - `feat(sinks): implementar conector relacional de alta vazão para PostgreSQL via streaming COPY binário`
-- [ ] **#14** - `feat(sinks): implementar conector de nuvem para Object Storage (S3 / Cloudflare R2 / MinIO) com particionamento Hive`
+- [x] **#14** - `feat(sinks): implementar conector de nuvem para Object Storage (S3 / Cloudflare R2 / MinIO) com particionamento Hive`
 - [ ] **#15** - `perf(profiling): ensaio de estresse com base real completa da RFB (>50M registros) e validação empírica de SLAs`
-- [ ] **#52** - Avisar quando a rodada mensal falhar ou a base ficar velha
+- [x] **#52** - Avisar quando a rodada mensal falhar ou a base ficar velha
 - [ ] **#53** - Medir a rodada mensal e as consultas em uma VPS alugada
 
 #### Bloco 2 — Ingestão Diferencial, CDC & Versionamento Temporal
-- [ ] **#29** - `feat(diff): motor de comparação diferencial de snapshots em Rust/Polars baseado em hash e chaves de negócio`
-- [ ] **#30** - `feat(cdc): geração de partições de delta CDC e trilha de auditoria temporal (SCD Tipo 2)`
-- [ ] **#31** - `feat(catalog): expansão do catalog.json para manifesto de linhagem e diffs temporais entre snapshots`
-- [ ] **#32** - `test(diff): suíte de testes de regressão temporal e propriedades de conservação com Property-Based Testing`
+- [x] **#29** - `feat(diff): motor de comparação diferencial de snapshots em Rust/Polars baseado em hash e chaves de negócio`
+- [x] **#30** - `feat(cdc): geração de partições de delta CDC e trilha de auditoria temporal (SCD Tipo 2)`
+- [x] **#31** - `feat(catalog): expansão do catalog.json para manifesto de linhagem e diffs temporais entre snapshots`
+- [x] **#32** - `test(diff): suíte de testes de regressão temporal e propriedades de conservação com Property-Based Testing`
 
 #### Bloco 3 — Governança de Dados, Data Contracts & Schema Drift
 - [ ] **#41** - `feat(governance): validador declarativo de Data Contracts (YAML) com regras de integridade e negócio`
@@ -114,7 +114,7 @@ v0.1.0 (Fundação & Motor Rust Zero-Copy)
 - [ ] **#36** - `test(lakehouse): testes de concorrência transacional, time-travel queries e rollback com Testcontainers MinIO`
 
 #### Bloco 2 — Camada de Consulta (Serving Layer), Arrow Flight & DuckDB-WASM
-- [ ] **#37** - `feat(server): implementar servidor local de consulta rápida via subcomando cnpydge serve com endpoints Keyset Pagination`
+- [x] **#37** - `feat(server): implementar servidor local de consulta rápida via subcomando cnpydge serve com endpoints Keyset Pagination`
 - [ ] **#38** - `feat(flight): implementar endpoint Apache Arrow Flight para streaming binário de alta performance zero-copy`
 - [ ] **#39** - `feat(export): gerador de subconjuntos de dados analíticos otimizados para consumo web direto no navegador via DuckDB-WASM`
 - [ ] **#40** - `test(server): benchmarks de carga com k6 atestando latência p99 < 50ms sob 500 requisições simultâneas`

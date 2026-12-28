@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import zipfile
 from dataclasses import dataclass, field
@@ -16,6 +17,7 @@ import typer
 
 import cnpydge
 from cnpydge.catalog.manifest_builder import compute_file_sha256
+from cnpydge.changes import compare_months
 from cnpydge.cli.renderers import (
     CliFormat,
     LogFormat,
@@ -36,6 +38,7 @@ from cnpydge.cli.signals import (
 from cnpydge.logging import setup_logging
 from cnpydge.network.crawler import WebDavCrawler
 from cnpydge.network.rfb_source import RFB_WEBDAV_URL
+from cnpydge.object_storage import upload_month
 from cnpydge.pipeline.partition_models import (
     DiskRetentionProfile,
     PartitionProcessingRecord,
@@ -51,6 +54,7 @@ class CliSink(StrEnum):
     """Conectores analíticos suportados pela opção --sink do subcomando run."""
 
     DUCKDB = "duckdb"
+
 
 app = typer.Typer(
     name="cnpydge",
@@ -602,6 +606,86 @@ def inspect_command(
         return
 
     render_inspect_summary(manifest_data, no_color=state.no_color)
+
+
+@app.command("compare", rich_help_panel=_COMMANDS_PANEL)
+def compare_command(
+    ctx: typer.Context,
+    old_dir: Annotated[Path, typer.Argument(help="Pasta do mês anterior.")],
+    new_dir: Annotated[Path, typer.Argument(help="Pasta do mês novo.")],
+    output: Annotated[
+        Path,
+        typer.Option("-o", "--output", help="Parquet de mudanças a gravar."),
+    ],
+) -> None:
+    """Grava o que mudou entre dois meses montados no modo 'serving'."""
+    state = _get_state(ctx)
+    try:
+        summary = compare_months(old_dir, new_dir, output)
+    except (RuntimeError, ValueError, OSError) as exc:
+        emit_error(str(exc), no_color=state.no_color)
+        raise typer.Exit(code=1) from None
+
+    if state.output_format == CliFormat.JSON:
+        emit_json({"status": "ok", "output": str(output), **summary})
+        return
+    for table, counts in summary["tabelas"].items():
+        totals = ", ".join(f"{total} {kind}" for kind, total in counts.items())
+        sys.stdout.write(f"{table}: {totals}\n")
+
+
+@app.command("upload", rich_help_panel=_COMMANDS_PANEL)
+def upload_command(
+    ctx: typer.Context,
+    month_dir: Annotated[
+        Path, typer.Argument(help="Pasta do mês publicado (ex.: dados/atual).")
+    ],
+    url: Annotated[str, typer.Argument(help="Destino: s3://bucket/prefixo.")],
+    parquet: Annotated[
+        bool, typer.Option("--parquet", help="Envia também as tabelas em Parquet.")
+    ] = False,
+) -> None:
+    """Envia um mês pronto para S3, Cloudflare R2 ou MinIO (credenciais em AWS_*)."""
+    state = _get_state(ctx)
+    try:
+        pointer = upload_month(month_dir, url, parquets=parquet)
+    except (RuntimeError, ValueError, OSError) as exc:
+        emit_error(str(exc), no_color=state.no_color)
+        raise typer.Exit(code=1) from None
+
+    if state.output_format == CliFormat.JSON:
+        emit_json({"status": "ok", **pointer})
+        return
+    sys.stdout.write(
+        f"{pointer['mes']}: {len(pointer['arquivos'])} arquivo(s) no bucket.\n"
+    )
+
+
+@app.command("serve", rich_help_panel=_COMMANDS_PANEL)
+def serve_command(
+    ctx: typer.Context,
+    base_dir: Annotated[
+        Path, typer.Argument(help="Pasta publicada (ex.: dados/atual).")
+    ],
+    host: Annotated[
+        str, typer.Option(help="Endereço; fora de 127.0.0.1 exige CNPYDGE_API_KEY.")
+    ] = "127.0.0.1",
+    port: Annotated[int, typer.Option(min=1, max=65535)] = 8000,
+) -> None:
+    """Sobe a API HTTP de consulta, somente leitura."""
+    state = _get_state(ctx)
+    try:
+        # Import tardio: a API é uma dependência opcional.
+        from cnpydge.server import serve
+
+        serve(
+            base_dir, host=host, port=port, api_key=os.getenv("CNPYDGE_API_KEY") or None
+        )
+    except (GracefulShutdownError, KeyboardInterrupt):
+        return
+    except (RuntimeError, ValueError, OSError) as exc:
+        emit_error(str(exc), no_color=state.no_color)
+        raise typer.Exit(code=1) from None
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -11,6 +11,11 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - **CPF mascarado em razão social e nome fantasia:** a Receita publica o número completo de milhões de MEIs e empresários individuais. Ele agora sai como `***456789**`. Bases antigas precisam ser refeitas.
 
 ### Adicionado
+- **API HTTP (`cnpydge serve`):** ficha por CNPJ, filtros com paginação, busca por nome e tabelas de códigos, somente leitura. Acompanha a troca de mês sem reiniciar e só aceita conexões de fora com `CNPYDGE_API_KEY`. Extra `cnpydge[server]`.
+- **Mudanças entre meses (`cnpydge compare` e rodada mensal):** Parquet com cada campo alterado, valor anterior e novo, e resumo em JSON.
+- **Cópia em S3, Cloudflare R2 ou MinIO (`cnpydge upload`, `CNPYDGE_S3_URL`):** envio em partes, retomável, com ponteiro trocado só no fim. Extra `cnpydge[s3]`.
+- **Avisos da rodada mensal (`CNPYDGE_ALERT_URL`):** falha em qualquer etapa e base velha.
+- **`--drop-parquet` na rodada mensal:** apaga as tabelas em Parquet depois de publicar.
 - **Modo `serving` (`--sink-mode serving`):** base enxuta para sites e APIs em servidores pequenos. O banco guarda só a busca de empresas ativas; a ficha completa de qualquer empresa fica em `fichas.bin`, lida em 0,3 ms com `cnpydge.query.open_company_store`. É o padrão de `scripts/run_monthly.py`; `--base physical_tables` mantém o anterior.
 - **Rodada mensal em Podman sem root:** arquivos do systemd em `deploy/podman` e guia em `docs/podman.md`.
 - **Simulação de uso (`benchmarks/run_usage_simulation.py`):** mostra latência, CPU e disco de cada tipo de consulta.

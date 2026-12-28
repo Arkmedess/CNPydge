@@ -30,6 +30,20 @@ podman run --rm --init --userns=keep-id:uid=10001,gid=10001 \
   cnpydge:latest /app/scripts/run_monthly.py --data-dir /app/data --now
 ```
 
+## API de consulta
+
+```bash
+(umask 077; echo "CNPYDGE_API_KEY=$(openssl rand -hex 32)" > ~/.config/cnpydge-api.env)
+cp deploy/podman/cnpydge-api.container ~/.config/containers/systemd/
+systemctl --user daemon-reload
+systemctl --user start cnpydge-api
+curl http://127.0.0.1:8000/health
+```
+
+Ela atende só a própria máquina. Para abrir ao público, coloque na frente um proxy com TLS e limite de taxa. Rotas, avisos e cópia na nuvem: [operacao.md](operacao.md).
+
+## Servidor sem ninguém conectado
+
 Em um servidor, para o timer continuar valendo sem ninguém conectado: `sudo loginctl enable-linger $USER`.
 
 ## Resultado
@@ -40,4 +54,6 @@ Em um servidor, para o timer continuar valendo sem ninguém conectado: `sudo log
 | :--- | :--- |
 | `cnpj.duckdb` | Filtros, contagens e busca por nome das empresas ativas |
 | `fichas.bin` | Cadastro completo de qualquer empresa, ativa ou não |
-| `*.parquet` | As tabelas originais, para análises próprias |
+| `../mudancas/*.parquet` | O que mudou em cada mês, a partir do segundo |
+
+O exemplo usa `--drop-parquet`: as tabelas originais em Parquet são apagadas depois de publicar. Tire a opção se quiser analisá-las.

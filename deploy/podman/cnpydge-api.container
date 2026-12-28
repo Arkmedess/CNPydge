@@ -1,0 +1,24 @@
+# API de consulta em Podman sem root (Quadlet). Instalação em docs/podman.md.
+[Unit]
+Description=API de consulta da base CNPJ (CNPydge)
+
+[Container]
+Image=localhost/cnpydge:latest
+ContainerName=cnpydge-api
+Exec=serve /app/data/atual --host 0.0.0.0 --port 8000
+# Contém CNPYDGE_API_KEY; sem ela a API não sobe.
+EnvironmentFile=%h/.config/cnpydge-api.env
+Volume=%h/cnpydge-dados:/app/data:ro,z
+PublishPort=127.0.0.1:8000:8000
+UserNS=keep-id:uid=10001,gid=10001
+ReadOnly=true
+RunInit=true
+DropCapability=all
+NoNewPrivileges=true
+PodmanArgs=--memory=2g --memory-swap=2g --cpus=2
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -35,7 +35,8 @@ WORKDIR /app
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 COPY --from=builder /build/dist/*.whl /tmp/
-RUN uv pip install --system --no-cache /tmp/*.whl && rm -rf /tmp/*.whl
+RUN uv pip install --system --no-cache "$(ls /tmp/*.whl)[duckdb]" && rm -rf /tmp/*.whl
+COPY scripts/run_monthly.py /app/scripts/run_monthly.py
 
 RUN mkdir -p /app/data && chown -R appuser:appgroup /app
 

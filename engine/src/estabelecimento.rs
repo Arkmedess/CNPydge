@@ -2,8 +2,8 @@
 
 use crate::converter::{ConvertErr, TableDescriptor};
 use crate::util::{
-    ErroCampo, clean_quotes, opt_str, parse_opt_u16, parse_opt_u32, parse_u8, parse_u16, parse_u32,
-    split_csv_line,
+    ErroCampo, clean_quotes, mask_cpf, opt_str, parse_opt_u16, parse_opt_u32, parse_u8, parse_u16,
+    parse_u32, split_csv_line,
 };
 use arrow::array::{ArrayRef, StringBuilder, UInt8Builder, UInt16Builder, UInt32Builder};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
@@ -101,7 +101,7 @@ impl<'a> Estabelecimento<'a> {
         let cnpj_ordem: &'a [u8] = clean_quotes(campos[1]);
         let cnpj_dv: &'a [u8] = clean_quotes(campos[2]);
         let matriz_filial: u8 = parse_u8(clean_quotes(campos[3]))?;
-        let fantasia: Option<Cow<'a, str>> = opt_str(clean_quotes(campos[4]))?;
+        let fantasia: Option<Cow<'a, str>> = opt_str(clean_quotes(campos[4]))?.map(mask_cpf);
         let situacao: u8 = parse_u8(clean_quotes(campos[5]))?;
         let data_situacao: Option<u32> = parse_opt_u32(clean_quotes(campos[6]))?;
         let motivo_situacao: u16 = parse_u16(clean_quotes(campos[7]))?;
@@ -379,6 +379,13 @@ mod tests {
         assert_eq!(est.cnae_principal, 6201501);
         assert_eq!(est.uf.as_deref(), Some("SP"));
         assert_eq!(est.municipio, Some(7107));
+    }
+
+    #[test]
+    fn test_nome_fantasia_masks_cpf() {
+        let line: &[u8] = b"\"12ABC345\";\"0001\";\"95\";\"1\";\"ANA 123.456.789-01\";\"02\";\"20210510\";\"00\";\"\";\"\";\"20210510\";\"6201501\";\"\";\"AVENIDA\";\"PAULISTA\";\"1000\";\"SALA 10\";\"BELA VISTA\";\"01310100\";\"SP\";\"7107\";\"11\";\"33334444\";\"\";\"\";\"\";\"\";\"contato@empresa.com\";\"\";\"\"";
+        let est = Estabelecimento::parse_line(line).expect("Valid line");
+        assert_eq!(est.fantasia.as_deref(), Some("ANA ***.456.789-**"));
     }
 
     #[test]

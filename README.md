@@ -173,6 +173,8 @@ cp .env.example .env
 docker compose up
 ```
 
+Com Podman, sem root e com atualização mensal automática: [docs/podman.md](docs/podman.md).
+
 ### 3. Uso Programático em Python
 
 Integração direta com aplicações Python, esteiras Airflow, Prefect ou scripts analíticos:
@@ -184,6 +186,7 @@ import cnpydge
 # 1. Execução da esteira completa com esteira unitária (Rolling Eviction) e materialização opcional em DuckDB
 #    - EXTERNAL_VIEWS: views sobre os Parquets sem copiar dados
 #    - PHYSICAL_TABLES: tabelas físicas ordenadas por cnpj_basico/codigo na finalização (memory_limit padrão de 5GB)
+#    - SERVING: base enxuta para busca de empresas ativas + arquivo com a ficha de todas as empresas
 registros = cnpydge.run_pipeline(
     output_dir="./dados_parquet",
     tables=["empresas", "estabelecimentos"],
@@ -266,7 +269,29 @@ uv sync
 uv run python scripts/run_monthly.py --data-dir dados --now   # primeira rodada, manual
 ```
 
-O script monta o mês mais recente em `dados/AAAA-MM` e só aponta `dados/atual` para ele se as 10 tabelas ficarem completas; guarda o mês anterior. Se falhar, rode de novo: as partições já convertidas não são baixadas outra vez. Para a checagem diária há um exemplo de timer em [deploy/systemd](deploy/systemd). Consultas, permissões e LGPD: [docs/seguranca.md](docs/seguranca.md).
+O script monta o mês mais recente em `dados/AAAA-MM` e só aponta `dados/atual` para ele se as 10 tabelas ficarem completas; guarda o mês anterior. Se falhar, rode de novo: as partições já convertidas não são baixadas outra vez. Para a checagem diária há exemplos de timer em [deploy/systemd](deploy/systemd) e, com Podman, em [docs/podman.md](docs/podman.md).
+
+Por padrão ele usa o modo `serving`, feito para sites e APIs em servidores pequenos:
+
+- `cnpj.duckdb`: empresas ativas, para filtrar (`busca`), contar (`resumo`) e procurar por nome;
+- `fichas.bin`: o cadastro completo de qualquer empresa, ativa ou não, lido direto por CNPJ.
+
+```python
+from cnpydge.query import open_company_store, open_readonly, search_by_name
+
+fichas = open_company_store("dados/atual/fichas.bin")
+ficha_json = fichas.get("00000000")  # bytes em JSON, ou None
+
+with open_readonly("dados/atual/cnpj.duckdb") as conn:
+    padarias = conn.execute(
+        "SELECT cnpj_basico, cnpj_ordem FROM busca "
+        "WHERE uf = ? AND cnae_fiscal_principal = ? AND tem_telefone LIMIT 50",
+        ["SP", 4721102],
+    ).fetchall()
+    encontradas = search_by_name(conn, "padaria sao jorge", store=fichas)
+```
+
+Para ter todas as tabelas em SQL no mesmo banco, use `--base physical_tables`. Desempenho, permissões e LGPD: [docs/seguranca.md](docs/seguranca.md).
 
 ## Estrutura do Repositório
 
@@ -291,7 +316,7 @@ CNPydge/
 │   └── README.md        # Documentação da camada de orquestração
 ├── benchmarks/          # Benchmarks efêmeros do motor Rust e do DuckDbSink e consultas
 ├── docs/                # Documentação técnica de arquitetura, benchmarks e governança
-│   ├── adr/             # Registros de Decisão Arquitetural (ADRs 0001 a 0007)
+│   ├── adr/             # Registros de Decisão Arquitetural (ADRs 0001 a 0008)
 │   ├── architecture/    # Visão geral de arquitetura, fluxo de dados e esquemas
 │   ├── benchmarks/      # Gargalos medidos, limites e otimizações candidatas
 │   └── governance/      # Política de versionamento SemVer e release gates
@@ -366,6 +391,7 @@ uv run python scripts/clean_artifacts.py
   - [ADR-0005: Suporte a CNPJ Alfanumérico e Coerção Estrita de Tipos](docs/adr/0005-cnpj-alfanumerico-e-coercao-de-tipos.md)
   - [ADR-0006: Ingestão por Esteira Unitária e Perfis de Armazenamento](docs/adr/0006-esteira-unitaria-rolling-eviction.md)
   - [ADR-0007: Desacoplamento Arquitetural SOLID e Descritores Colunares Modulares](docs/adr/0007-desacoplamento-solid-e-descritores-colunares.md)
+  - [ADR-0008: Base de Consulta Enxuta e Arquivo de Fichas](docs/adr/0008-base-de-consulta-e-arquivo-de-fichas.md)
 - **Governança & Evolução:**
   - [Roadmap SemVer do Repositório](ROADMAP.md)
   - [Política de Versionamento, Governança de Issues e Ciclo de Releases](docs/governance/release-and-versioning-policy.md)

@@ -32,6 +32,7 @@ from cnpydge.pipeline.pipeline_contracts import (
 )
 from cnpydge.pipeline.webdav_partition_discovery import WebDavPartitionDiscoveryProvider
 from cnpydge.pipeline.zip_archive_extractor import StandardZipArchiveExtractor
+from cnpydge.pipeline.zip_direct_converter import convert_zip_to_parquet
 from cnpydge.sinks.base_sink import DataSink
 
 LOGGER = get_logger("cnpydge.pipeline.orchestrator")
@@ -159,6 +160,12 @@ class RfbPipelineOrchestrator:
         self._downloader_fn = downloader_fn
         self._budget = ConnectionBudget(DOWNLOAD_CONNECTIONS)
         self._converter_fn = converter_fn or cnpydge.to_parquet
+        # Só há CSV em disco quando alguém precisa dele: etapa injetada ou perfil que o guarda.
+        self._skips_csv: bool = (
+            archive_extractor is None
+            and converter_fn is None
+            and retention_profile != DiskRetentionProfile.PERFORMANCE_BATCH_RETAIN
+        )
         self._discovery_provider: PartitionDiscoveryProvider = (
             discovery_provider or WebDavPartitionDiscoveryProvider(crawler=crawler)
         )
@@ -232,6 +239,32 @@ class RfbPipelineOrchestrator:
             partition.download_url, destination, partition.size_bytes, self._budget
         )
 
+    def _extract_csv(self, partition: RfbTablePartition, downloaded_zip: Path) -> Path:
+        """Extrai o CSV do ZIP para o diretório de trabalho e registra a etapa."""
+        LOGGER.info(
+            "[%s] [2/3 EXTRAINDO] do arquivo compactado", partition.remote_filename
+        )
+        ext_start = time.perf_counter()
+        extracted_csv = self._extractor.extract_csv_from_zip(
+            downloaded_zip, self._work_dir
+        )
+        ext_elapsed = max(time.perf_counter() - ext_start, 1e-9)
+        csv_bytes = extracted_csv.stat().st_size if extracted_csv.is_file() else 0
+        LOGGER.info(
+            "[%s] Extração concluída (%d bytes em %.3fs).",
+            partition.remote_filename,
+            csv_bytes,
+            ext_elapsed,
+            extra=self._record_stage(
+                "extraction",
+                ext_elapsed,
+                csv_bytes,
+                partition=partition.remote_filename,
+                table=partition.table_canonical_name,
+            ),
+        )
+        return extracted_csv
+
     def process_partition(
         self, partition: RfbTablePartition
     ) -> PartitionProcessingRecord:
@@ -288,33 +321,12 @@ class RfbPipelineOrchestrator:
                 ),
             )
 
-            # 2. Extração e descarte imediato do ZIP
-            LOGGER.info(
-                "[%s] [2/3 EXTRAINDO] do arquivo compactado", partition.remote_filename
-            )
-            ext_start = time.perf_counter()
-            extracted_csv = self._extractor.extract_csv_from_zip(
-                downloaded_zip, self._work_dir
-            )
-            ext_elapsed = max(time.perf_counter() - ext_start, 1e-9)
-            csv_bytes = extracted_csv.stat().st_size if extracted_csv.is_file() else 0
-            record.stage = RfbPartitionStage.EXTRACTION_COMPLETED
-            LOGGER.info(
-                "[%s] Extração concluída (%d bytes em %.3fs).",
-                partition.remote_filename,
-                csv_bytes,
-                ext_elapsed,
-                extra=self._record_stage(
-                    "extraction",
-                    ext_elapsed,
-                    csv_bytes,
-                    partition=partition.remote_filename,
-                    table=partition.table_canonical_name,
-                ),
-            )
-            self._cleanup_policy.cleanup_downloaded_zip(downloaded_zip)
+            if not self._skips_csv:
+                extracted_csv = self._extract_csv(partition, downloaded_zip)
+                record.stage = RfbPartitionStage.EXTRACTION_COMPLETED
+                self._cleanup_policy.cleanup_downloaded_zip(downloaded_zip)
 
-            # 3. Conversão Parquet e descarte do CSV
+            # Conversão Parquet e descarte do arquivo de origem
             parquet_name = f"{Path(partition.remote_filename).stem.lower()}.parquet"
             target_parquet = self._output_dir / parquet_name
             if target_parquet.is_symlink():
@@ -327,9 +339,17 @@ class RfbPipelineOrchestrator:
                 target_parquet.name,
             )
             conv_start = time.perf_counter()
-            rows = self._converter_fn(
-                extracted_csv, target_parquet, partition.table_canonical_name
-            )
+            if extracted_csv is None:
+                rows, csv_bytes = convert_zip_to_parquet(
+                    downloaded_zip, target_parquet, partition.table_canonical_name
+                )
+            else:
+                csv_bytes = (
+                    extracted_csv.stat().st_size if extracted_csv.is_file() else 0
+                )
+                rows = self._converter_fn(
+                    extracted_csv, target_parquet, partition.table_canonical_name
+                )
             conv_elapsed = max(time.perf_counter() - conv_start, 1e-9)
             parquet_bytes = (
                 target_parquet.stat().st_size if target_parquet.is_file() else 0
@@ -338,7 +358,10 @@ class RfbPipelineOrchestrator:
             record.stage = RfbPartitionStage.CONVERSION_COMPLETED
             record.rows_converted = rows
             record.parquet_output_path = target_parquet
-            self._cleanup_policy.cleanup_extracted_csv(extracted_csv)
+            if extracted_csv is None:
+                self._cleanup_policy.cleanup_downloaded_zip(downloaded_zip)
+            else:
+                self._cleanup_policy.cleanup_extracted_csv(extracted_csv)
 
             self._checkpoint_store.record_partition_progress(record)
             conv_extra = self._record_stage(

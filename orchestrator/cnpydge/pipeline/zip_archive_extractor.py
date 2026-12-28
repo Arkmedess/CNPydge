@@ -117,6 +117,33 @@ def _stream_member_bounded(
         raise
 
 
+def _open_zip_path(zip_archive_path: Path) -> Path:
+    """Confere existência e tamanho do ZIP antes de qualquer leitura."""
+    zip_path = Path(zip_archive_path)
+    if not zip_path.is_file():
+        LOGGER.error("Arquivo ZIP não encontrado para extração: '%s'", zip_path)
+        raise FileNotFoundError(f"Arquivo ZIP não encontrado: '{zip_path}'")
+
+    zip_bytes = zip_path.stat().st_size
+    if zip_bytes > MAX_ZIP_ARCHIVE_BYTES:
+        raise ValueError(
+            f"Arquivo ZIP '{zip_path.name}' ({zip_bytes} bytes) excede o limite de {MAX_ZIP_ARCHIVE_BYTES} bytes."
+        )
+    return zip_path
+
+
+def read_validated_member(zip_archive_path: Path) -> zipfile.ZipInfo:
+    """Aplica todas as regras de segurança do ZIP e devolve o seu único membro.
+
+    Raises:
+        FileNotFoundError: Se o arquivo não existir.
+        ValueError: Se o arquivo violar limites ou regras de segurança.
+    """
+    zip_path = _open_zip_path(zip_archive_path)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        return _validate_zip_member(zip_path.name, zf.infolist())
+
+
 class StandardZipArchiveExtractor:
     """Extrai arquivos compactados da RFB com garantia de atomicidade no sistema de arquivos."""
 
@@ -139,18 +166,8 @@ class StandardZipArchiveExtractor:
             ValueError: Se o arquivo zip violar limites ou regras de segurança.
             OSError: Se o espaço livre em disco for insuficiente.
         """
-        zip_path = Path(zip_archive_path)
+        zip_path = _open_zip_path(zip_archive_path)
         dest_dir = Path(destination_directory)
-
-        if not zip_path.is_file():
-            LOGGER.error("Arquivo ZIP não encontrado para extração: '%s'", zip_path)
-            raise FileNotFoundError(f"Arquivo ZIP não encontrado: '{zip_path}'")
-
-        zip_bytes = zip_path.stat().st_size
-        if zip_bytes > MAX_ZIP_ARCHIVE_BYTES:
-            raise ValueError(
-                f"Arquivo ZIP '{zip_path.name}' ({zip_bytes} bytes) excede o limite de {MAX_ZIP_ARCHIVE_BYTES} bytes."
-            )
 
         target_csv_path = dest_dir / f"{zip_path.stem}.csv"
         temp_csv_path = dest_dir / f"{zip_path.stem}.csv.tmp"

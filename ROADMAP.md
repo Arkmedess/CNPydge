@@ -80,6 +80,8 @@ v0.1.0 (Fundação & Motor Rust Zero-Copy)
 - [ ] **#13** - `feat(sinks): implementar conector relacional de alta vazão para PostgreSQL via streaming COPY binário`
 - [ ] **#14** - `feat(sinks): implementar conector de nuvem para Object Storage (S3 / Cloudflare R2 / MinIO) com particionamento Hive`
 - [ ] **#15** - `perf(profiling): ensaio de estresse com base real completa da RFB (>50M registros) e validação empírica de SLAs`
+- [ ] **#52** - Avisar quando a rodada mensal falhar ou a base ficar velha
+- [ ] **#53** - Medir a rodada mensal e as consultas em uma VPS alugada
 
 #### Bloco 2 — Ingestão Diferencial, CDC & Versionamento Temporal
 - [ ] **#29** - `feat(diff): motor de comparação diferencial de snapshots em Rust/Polars baseado em hash e chaves de negócio`

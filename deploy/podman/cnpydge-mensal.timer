@@ -1,0 +1,10 @@
+[Unit]
+Description=Checagem diária da base CNPJ (CNPydge)
+
+[Timer]
+OnCalendar=*-*-* 02:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

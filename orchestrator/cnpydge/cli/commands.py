@@ -276,7 +276,7 @@ def run_command(
         typer.Option(
             "--sink-mode",
             case_sensitive=False,
-            help="Modo de materialização para o conector DuckDB ('external_views' ou 'physical_tables').",
+            help="Modo de materialização para o conector DuckDB ('external_views', 'physical_tables' ou 'serving', base de consulta de empresas ativas com arquivo de fichas).",
         ),
     ] = DuckDbSinkMode.EXTERNAL_VIEWS,
 ) -> None:

@@ -2,7 +2,7 @@
 
 use crate::converter::{ConvertErr, TableDescriptor};
 use crate::util::{
-    ErroCampo, clean_quotes, decode_str, opt_str, parse_u8, parse_u16, split_csv_line,
+    ErroCampo, clean_quotes, decode_str, mask_cpf, opt_str, parse_u8, parse_u16, split_csv_line,
 };
 use arrow::array::{ArrayRef, Float64Builder, StringBuilder, UInt8Builder, UInt16Builder};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
@@ -53,7 +53,7 @@ impl<'a> Empresa<'a> {
         }
 
         let razao_bytes: &'a [u8] = clean_quotes(campos[1]);
-        let razao: Cow<'a, str> = decode_str(razao_bytes)?;
+        let razao: Cow<'a, str> = mask_cpf(decode_str(razao_bytes)?);
 
         let nat_jur: u16 = parse_u16(clean_quotes(campos[2]))?;
         let qualif: u16 = parse_u16(clean_quotes(campos[3]))?;
@@ -191,6 +191,14 @@ mod tests {
         assert_eq!(empresa.capital, 10000.50);
         assert_eq!(empresa.porte, 3);
         assert_eq!(empresa.ente_fed, None);
+    }
+
+    #[test]
+    fn test_razao_social_masks_cpf() {
+        let line: &[u8] =
+            b"\"12345678\";\"MARIA SILVA 12345678901\";\"2135\";\"50\";\"0,00\";\"01\";\"\"";
+        let empresa: Empresa<'_> = Empresa::parse_line(line).expect("Valid line");
+        assert_eq!(empresa.razao.as_ref(), "MARIA SILVA ***456789**");
     }
 
     #[test]

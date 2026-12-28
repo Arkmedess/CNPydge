@@ -432,9 +432,9 @@ def test_pipeline_structured_json_logs_cover_all_stages_and_summary_without_secr
     assert "senha_super_secreta" not in raw_logs
 
     entries = [json.loads(line) for line in raw_logs.splitlines() if line.strip()]
+    # Sem "extraction": o caminho padrão converte o ZIP direto, sem CSV em disco.
     expected_stages = {
         "download",
-        "extraction",
         "conversion",
         "sink_load",
         "finalization",
@@ -482,7 +482,7 @@ def test_pipeline_structured_json_logs_cover_all_stages_and_summary_without_secr
     assert summary["bytes"] > 0
     assert summary["rows"] == 2
     assert summary["rows_per_second"] > 0
-    assert set(summary["stages"].keys()) == expected_stages
+    assert set(summary["stages"].keys()) == expected_stages | {"extraction"}
     for stage_name in expected_stages:
         stage_stats = summary["stages"][stage_name]
         assert stage_stats["duration_seconds"] > 0

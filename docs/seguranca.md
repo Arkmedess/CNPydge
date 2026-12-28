@@ -20,7 +20,9 @@ with open_readonly("dados/atual/cnpj.duckdb") as conn:
 
 ## Dados pessoais (LGPD)
 
-A base é pública, mas contém dados pessoais: nomes de sócios e e-mail e telefone de MEI, entre outros. Quem consome precisa de finalidade e base legal para usá-los e deve atender pedidos de exclusão de contato.
+O motor mascara os CPFs que a Receita publica por inteiro na razão social e no nome fantasia (18,6 milhões de empresas em 2026-12, quase todas MEI ou empresário individual), com a mesma máscara que ela usa para os sócios: `***456789**`. Bases montadas antes da versão 0.4 ainda têm esses números e devem ser refeitas. E-mails não são alterados.
+
+A base é pública, mas ainda contém dados pessoais: nomes de sócios e e-mail e telefone de MEI, entre outros. Quem consome precisa de finalidade e base legal para usá-los e deve atender pedidos de exclusão de contato.
 
 ## Recomendações para quem consome a base
 
@@ -33,9 +35,27 @@ A base é pública, mas contém dados pessoais: nomes de sócios e e-mail e tele
 
 ## Custo
 
-A base é montada uma vez por mês em uma máquina própria; o servidor só precisa do arquivo final. Não há servidor de banco: o DuckDB roda dentro do processo da API.
+A base é montada uma vez por mês; no dia a dia o servidor só lê arquivos. Não há servidor de banco: o DuckDB e o leitor de fichas rodam dentro do processo da API.
 
-Medidas na base nacional de 2026-12 (74,8 milhões de estabelecimentos, 71,5 milhões de empresas), máquina de 16 núcleos, `512MB` e 1 thread:
+### Modo `serving` (padrão da rodada mensal)
+
+Base nacional de 2026-12, com 2 CPUs, 2 GB de memória e disco sem cache (`benchmarks/run_usage_simulation.py`):
+
+| Operação | Mediana | CPU por pedido | Lido do disco |
+| :--- | ---: | ---: | ---: |
+| Ficha completa de uma empresa | 0,3 ms | 0,1 ms | 0,01 MB |
+| Lista com filtros (UF, atividade e outros) | 9 ms | 10 ms | 0,2 MB |
+| Contagem pronta (`resumo`) | 5 ms | 5 ms | 0,4 MB |
+| Busca por nome | 31 ms (95% abaixo de 260 ms) | 65 ms | 0,9 MB |
+| Contagem nacional fora do `resumo` | 103 ms | 116 ms | 4,1 MB |
+
+- Com 8 leitores ao mesmo tempo: cerca de 39 mil fichas ou 140 listas por segundo.
+- A busca por nome é o que mais pesa: mais da metade da CPU na mistura simulada. Vale limitar a taxa dela e guardar respostas repetidas em cache.
+- Espaço: 7,1 GB de fichas e 1,7 GB de banco.
+
+### Modo `physical_tables`
+
+Mesma base, máquina de 16 núcleos, `512MB` e 1 thread:
 
 | Consulta | Tempo típico |
 | :--- | ---: |
@@ -49,5 +69,3 @@ Medidas na base nacional de 2026-12 (74,8 milhões de estabelecimentos, 71,5 mil
 - Com 8 buscas por CNPJ simultâneas: cerca de 450 por segundo, 99% abaixo de 30 ms.
 - Filtros por UF, atividade e município devem usar `estabelecimentos_ativos`.
 - Para nomes, use `cnpydge.query.search_by_name`, que consulta o índice de palavras `indice_nomes`.
-
-**Não medido:** um servidor pequeno.

@@ -239,9 +239,85 @@ pub fn opt_str(bytes: &[u8]) -> Result<Option<Cow<'_, str>>, ErroCampo> {
     }
 }
 
+/// Esconde CPFs em textos livres, como a razão social de empresários individuais.
+///
+/// Usa o mesmo formato que a Receita aplica aos sócios (`***456789**`), nas duas grafias
+/// encontradas na base: 11 dígitos isolados e `123.456.789-01`.
+///
+/// ### Parâmetros
+/// - `texto`: Texto já decodificado.
+///
+/// ### Retorno
+/// O próprio texto, sem cópia, quando não há CPF; senão, uma cópia mascarada.
+pub fn mask_cpf(texto: Cow<'_, str>) -> Cow<'_, str> {
+    let bytes = texto.as_bytes();
+    let mut ocultos: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        let digitos = bytes[i..].iter().take_while(|b| b.is_ascii_digit()).count();
+        if digitos == 11 {
+            ocultos.extend([i, i + 1, i + 2, i + 9, i + 10]);
+        } else if digitos == 3 && starts_with_formatted_cpf(&bytes[i..]) {
+            ocultos.extend([i, i + 1, i + 2, i + 12, i + 13]);
+        }
+        i += digitos.max(1);
+    }
+    if ocultos.is_empty() {
+        return texto;
+    }
+    let mut mascarado = texto.into_owned();
+    for posicao in ocultos {
+        mascarado.replace_range(posicao..=posicao, "*");
+    }
+    Cow::Owned(mascarado)
+}
+
+/// Indica se a fatia começa com um CPF no formato `123.456.789-01`.
+fn starts_with_formatted_cpf(bytes: &[u8]) -> bool {
+    const FORMATO: &[u8; 14] = b"000.000.000-00";
+    bytes.len() >= FORMATO.len()
+        && !bytes.get(FORMATO.len()).is_some_and(u8::is_ascii_digit)
+        && FORMATO.iter().zip(bytes).all(|(&f, &b)| {
+            if f == b'0' {
+                b.is_ascii_digit()
+            } else {
+                b == f
+            }
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_mask_cpf_hides_both_formats() {
+        for (texto, esperado) in [
+            ("MARIA SILVA 12345678901", "MARIA SILVA ***456789**"),
+            ("MARIA SILVA 123.456.789-01", "MARIA SILVA ***.456.789-**"),
+            ("12345678901 MARIA", "***456789** MARIA"),
+            (
+                "JOSÉ 12345678901 E ANA 98765432100",
+                "JOSÉ ***456789** E ANA ***654321**",
+            ),
+        ] {
+            assert_eq!(mask_cpf(Cow::Borrowed(texto)), esperado);
+        }
+    }
+
+    #[test]
+    fn test_mask_cpf_keeps_other_numbers_without_copying() {
+        for texto in [
+            "",
+            "PADARIA SÃO JORGE LTDA",
+            "12.345.678 MARIA SILVA",
+            "EMPRESA 1234567890",
+            "EMPRESA 12345678000195",
+            "12.345.678/0001-95",
+        ] {
+            assert!(matches!(mask_cpf(Cow::Borrowed(texto)), Cow::Borrowed(t) if t == texto));
+        }
+    }
 
     #[test]
     fn test_parse_u8_valid_and_overflow() {

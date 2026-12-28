@@ -34,3 +34,58 @@ def to_parquet(src: str, dst: str, kind: TableKindStr | str | None = None) -> in
     Raises:
         RuntimeError: Se ocorrer erro de I/O, parsing de registros ou esquema Arrow inválido.
     """
+
+def zip_to_parquet(
+    src: str,
+    dst: str,
+    kind: TableKindStr | str,
+    *,
+    header_offset: int,
+    compressed_size: int,
+    uncompressed_size: int,
+    crc32: int,
+    deflated: bool,
+) -> int:
+    """Converte o único membro de um ZIP para Parquet, sem gravar o CSV em disco.
+
+    Args:
+        src: Caminho do ZIP de origem.
+        dst: Caminho de saída do arquivo Parquet gerado.
+        kind: Identificador da tabela suportada.
+        header_offset: Posição do cabeçalho local do membro.
+        compressed_size: Tamanho comprimido declarado.
+        uncompressed_size: Tamanho descomprimido declarado.
+        crc32: Soma de verificação declarada.
+        deflated: Se o conteúdo usa DEFLATE; senão, está apenas guardado.
+
+    Returns:
+        Número total de registros convertidos e gravados.
+
+    Raises:
+        RuntimeError: Se o conteúdo divergir do declarado ou a conversão falhar.
+    """
+
+def write_company_store(
+    dst: str,
+    *,
+    empresas: list[str],
+    estabelecimentos: list[str],
+    socios: list[str],
+    simples: list[str],
+) -> int:
+    """Cria o arquivo de fichas a partir dos Parquets das quatro tabelas, em qualquer ordem.
+
+    Returns:
+        Total de empresas gravadas.
+
+    Raises:
+        RuntimeError: Se uma fonte faltar, tiver CNPJ inválido ou a escrita falhar.
+    """
+
+class CompanyStore:
+    """Leitura direta de fichas por CNPJ básico, segura para várias threads."""
+
+    def __init__(self, path: str) -> None: ...
+    def __len__(self) -> int: ...
+    def get(self, cnpj_basico: str) -> bytes | None:
+        """Retorna a ficha em JSON (UTF-8) ou `None` se a empresa não existir."""
